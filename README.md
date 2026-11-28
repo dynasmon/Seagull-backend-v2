@@ -105,13 +105,14 @@ Dependencies point one way, `cmd` → capability → domain, and
 
 ## Getting started
 
-Requires Docker with the Compose plugin and Go 1.26.
+Requires Docker with the Compose plugin, Go 1.26 and OpenSSL.
 
 ```bash
-make dev-pki    # development authorities and certificates, in .local/pki
-make up         # build and start the backbone, the stores and every process
-make verify     # lint, module graph, tests, race detector
-make down       # stop everything and drop its state
+make dev-pki        # development authorities and certificates, in .local/pki
+make dev-audit-key  # the key audit-writer seals the audit trail with, in .local/audit-signing
+make up             # build and start the backbone, the stores and every process
+make verify         # lint, module graph, tests, race detector
+make down           # stop everything and drop its state
 ```
 
 Try it against the running stack:

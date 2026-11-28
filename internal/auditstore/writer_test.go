@@ -3,6 +3,7 @@ package auditstore_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
@@ -28,11 +29,15 @@ import (
 var occurred = time.Date(2026, time.November, 26, 9, 30, 0, 0, time.UTC)
 
 type memory struct {
-	rows         []auditstore.Row
-	failAppends  int
-	appended     int
-	beforeHeads  func(*memory)
-	chainedCalls int
+	rows            []auditstore.Row
+	checkpoints     []*auditv1.Checkpoint
+	failAppends     int
+	failCheckpoints int
+	appended        int
+	beforeHeads     func(*memory)
+	afterHeads      func(*memory)
+	chainedCalls    int
+	unheld          []string
 }
 
 func (m *memory) Chained(_ context.Context, asked map[string][]string) (map[string]map[string]uint64, error) {
@@ -65,6 +70,10 @@ func (m *memory) Heads(_ context.Context, chains []string) (map[string]auditstor
 		}
 		heads[row.Chain] = auditstore.Head{Sequence: row.Sequence, Digest: row.Digest, Partition: row.LogPartition, Offset: row.LogOffset}
 	}
+	if m.afterHeads != nil {
+		m.afterHeads(m)
+		m.afterHeads = nil
+	}
 	return heads, nil
 }
 
@@ -96,6 +105,61 @@ func (m *memory) chain(name string) []*auditv1.Entry {
 	return entries
 }
 
+var (
+	signingKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	sealing    = time.Date(2026, time.November, 28, 10, 0, 0, 0, time.UTC)
+)
+
+func (m *memory) Sealed(_ context.Context, chains []string) (map[string]*auditv1.Checkpoint, error) {
+	newest := map[string]*auditv1.Checkpoint{}
+	for _, checkpoint := range m.checkpoints {
+		if !slices.Contains(chains, checkpoint.GetChain()) {
+			continue
+		}
+		if held, found := newest[checkpoint.GetChain()]; found && !supersedes(checkpoint, held) {
+			continue
+		}
+		newest[checkpoint.GetChain()] = checkpoint
+	}
+	return newest, nil
+}
+
+func supersedes(checkpoint, held *auditv1.Checkpoint) bool {
+	switch {
+	case checkpoint.GetSequence() != held.GetSequence():
+		return checkpoint.GetSequence() > held.GetSequence()
+	case !checkpoint.GetSignedAt().AsTime().Equal(held.GetSignedAt().AsTime()):
+		return checkpoint.GetSignedAt().AsTime().Before(held.GetSignedAt().AsTime())
+	default:
+		return bytes.Compare(checkpoint.GetSignature(), held.GetSignature()) < 0
+	}
+}
+
+func (m *memory) AppendCheckpoints(_ context.Context, checkpoints []*auditv1.Checkpoint) error {
+	if m.failCheckpoints > 0 {
+		m.failCheckpoints--
+		return errors.New("the store is unavailable")
+	}
+	for _, checkpoint := range checkpoints {
+		if !m.holds(checkpoint.GetChain(), checkpoint.GetSequence(), checkpoint.GetDigest()) {
+			m.unheld = append(m.unheld, fmt.Sprintf("%q at %d", checkpoint.GetChain(), checkpoint.GetSequence()))
+		}
+	}
+	m.checkpoints = append(m.checkpoints, checkpoints...)
+	return nil
+}
+
+func (m *memory) holds(chain string, sequence uint64, digest []byte) bool {
+	return slices.ContainsFunc(m.rows, func(row auditstore.Row) bool {
+		return row.Chain == chain && row.Sequence == sequence && bytes.Equal(row.Digest, digest)
+	})
+}
+
+func (h *heldBack) AppendCheckpoints(_ context.Context, checkpoints []*auditv1.Checkpoint) error {
+	h.pendingCheckpoints = append(h.pendingCheckpoints, checkpoints...)
+	return nil
+}
+
 type quarantined struct{ refused []auditstore.Refused }
 
 func (q *quarantined) Publish(_ context.Context, refused []auditstore.Refused) error {
@@ -124,12 +188,19 @@ func (d delivered) Consume(ctx context.Context, deliver auditstore.Deliver) erro
 
 func writer(t *testing.T, source auditstore.Source, store auditstore.Store, quarantine auditstore.Quarantine, registry *metrics.Registry) *auditstore.Writer {
 	t.Helper()
+	return writerAt(t, source, store, quarantine, registry, func() time.Time { return sealing })
+}
+
+func writerAt(t *testing.T, source auditstore.Source, store auditstore.Store, quarantine auditstore.Quarantine, registry *metrics.Registry, now func() time.Time) *auditstore.Writer {
+	t.Helper()
 	built, err := auditstore.NewWriter(auditstore.WriterOptions{
 		Source:        source,
 		Store:         store,
 		Quarantine:    quarantine,
 		Metrics:       auditstore.NewMetrics(registry),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SigningKey:    signingKey,
+		Now:           now,
 		WriteTimeout:  time.Second,
 		RetryDelay:    time.Millisecond,
 		MaxRetryDelay: 2 * time.Millisecond,
@@ -370,7 +441,8 @@ func TestTwoWritersOnOnePartitionMakeTheSameEntries(t *testing.T) {
 
 type heldBack struct {
 	*memory
-	pending []auditstore.Row
+	pending            []auditstore.Row
+	pendingCheckpoints []*auditv1.Checkpoint
 }
 
 func (h *heldBack) Append(_ context.Context, rows []auditstore.Row) error {

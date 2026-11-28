@@ -1,6 +1,7 @@
 package auditstore
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -10,16 +11,19 @@ import (
 )
 
 type Metrics struct {
-	events   *prometheus.CounterVec
-	refusals *prometheus.CounterVec
-	batches  *prometheus.CounterVec
-	batch    prometheus.Histogram
-	write    prometheus.Histogram
+	events      *prometheus.CounterVec
+	refusals    *prometheus.CounterVec
+	batches     *prometheus.CounterVec
+	checkpoints prometheus.Counter
+	batch       prometheus.Histogram
+	write       prometheus.Histogram
 }
 
 // Created once per process and handed to the writer, as the other writers do it.
 // A batch retried as unordered is one the store answered out of the order it
-// was asked in: a replicated store read without sequential consistency.
+// was asked in: a replicated store read without sequential consistency. One
+// retried as diverged holds a chain the store keeps behind or apart from the
+// checkpoint sealed on it.
 func NewMetrics(registry *metrics.Registry) *Metrics {
 	instruments := &Metrics{
 		events: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -40,6 +44,12 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Name:      "batches_total",
 			Help:      "Batches of audit records by whether they became durable or had to be retried.",
 		}, []string{"outcome"}),
+		checkpoints: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "auditstore",
+			Name:      "checkpoints_total",
+			Help:      "Checkpoints the writer sealed, one for each chain a batch moved.",
+		}),
 		batch: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: "auditstore",
@@ -59,6 +69,7 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 		instruments.events,
 		instruments.refusals,
 		instruments.batches,
+		instruments.checkpoints,
 		instruments.batch,
 		instruments.write,
 	)
@@ -69,16 +80,20 @@ func (m *Metrics) observeBatch(records int) { m.batch.Observe(float64(records)) 
 
 func (m *Metrics) wrote(elapsed time.Duration) { m.write.Observe(elapsed.Seconds()) }
 
-func (m *Metrics) retried(unordered bool) {
-	if unordered {
+func (m *Metrics) retried(err error) {
+	switch {
+	case errors.Is(err, errUnordered):
 		m.batches.WithLabelValues("unordered").Inc()
-		return
+	case errors.Is(err, errDiverged):
+		m.batches.WithLabelValues("diverged").Inc()
+	default:
+		m.batches.WithLabelValues("retried").Inc()
 	}
-	m.batches.WithLabelValues("retried").Inc()
 }
 
-func (m *Metrics) stored(result linked, refused []Refused) {
+func (m *Metrics) stored(result linked, refused []Refused, sealed int) {
 	m.batches.WithLabelValues("stored").Inc()
+	m.checkpoints.Add(float64(sealed))
 	m.events.WithLabelValues("chained").Add(float64(len(result.rows)))
 	m.events.WithLabelValues("replayed").Add(float64(result.replayed))
 	m.events.WithLabelValues("duplicate").Add(float64(result.duplicates))

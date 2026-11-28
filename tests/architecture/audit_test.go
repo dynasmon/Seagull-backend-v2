@@ -52,6 +52,68 @@ func TestTheAuditWriterConstructsNothingButItsStoreAndItsStream(t *testing.T) {
 	}
 }
 
+// The key that seals the trail is held where the trail is written and nowhere
+// else: one executable reads it, and one capability signs with it, so nothing a
+// component audited by the trail runs can sign for it.
+func TestOnlyTheAuditWriterHoldsTheKeyThatSealsTheTrail(t *testing.T) {
+	held := map[string]string{
+		"ParseSigningKey": "cmd/audit-writer",
+		"Seal":            "internal/auditstore",
+	}
+	used := map[string]int{}
+	root := moduleRoot(t)
+	for _, tree := range []string{"cmd", "internal", "tools"} {
+		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				return err
+			}
+			name := ""
+			for _, imported := range file.Imports {
+				if strings.Trim(imported.Path.Value, `"`) != modulePath+"/internal/audit" {
+					continue
+				}
+				name = "audit"
+				if imported.Name != nil {
+					name = imported.Name.Name
+				}
+			}
+			if name == "" {
+				return nil
+			}
+			directory, _ := filepath.Rel(root, filepath.Dir(path))
+			ast.Inspect(file, func(node ast.Node) bool {
+				selector, ok := node.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				owner, ok := selector.X.(*ast.Ident)
+				allowed, guarded := held[selector.Sel.Name]
+				if !ok || owner.Name != name || !guarded {
+					return true
+				}
+				used[selector.Sel.Name]++
+				if filepath.ToSlash(directory) != allowed {
+					t.Errorf("%s calls audit.%s, and only %s may", filepath.ToSlash(directory), selector.Sel.Name, allowed)
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for call := range held {
+		if used[call] == 0 {
+			t.Errorf("nothing calls audit.%s, so nothing was checked", call)
+		}
+	}
+}
+
 func constructedBy(t *testing.T) map[string][]string {
 	t.Helper()
 	root := filepath.Join(moduleRoot(t), "cmd")

@@ -28,8 +28,9 @@ type configuration struct {
 	store clickhouse.Config
 }
 
-// An audit event is a few hundred bytes, and a batch costs two reads of the
-// store before its insert, so a batch is small and the fetch waits for more.
+// An audit event is a few hundred bytes, and a batch costs three reads of the
+// store before its two inserts, so a batch is small and the fetch waits for
+// more.
 func load(parser *config.Parser) (configuration, error) {
 	loaded := configuration{
 		service: service.LoadConfig(serviceName, parser),

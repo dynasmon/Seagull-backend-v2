@@ -468,8 +468,13 @@ services:
       SEAGULL_AUDIT_STORE_USER: ${SEAGULL_AUDIT_STORE_USER:-seagull}
       SEAGULL_AUDIT_STORE_PASSWORD: ${SEAGULL_AUDIT_STORE_PASSWORD:-}
       SEAGULL_AUDIT_STORE_TLS: ${SEAGULL_AUDIT_STORE_TLS:-false}
+      # Mounted here alone, from a directory of its own: no other process holds
+      # the key that seals the trail, the ones that mount .local/pki included.
+      SEAGULL_AUDIT_WRITER_SIGNING_KEY: /run/audit/signing-key.pem
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/audit-signing:/run/audit:ro
     restart: unless-stopped
     <<: *hardening
 

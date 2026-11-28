@@ -5,6 +5,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,6 +26,8 @@ import (
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
+
+var auditSigningKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 
 // Every chain starts at the first event of its tenant, so a test reading a chain
 // owns the store it reads: a chain another run left behind would be where this
@@ -127,6 +130,7 @@ func chainAudit(t *testing.T, addresses []string, topic, quarantineTopic string,
 		Quarantine:    auditQuarantine(refused),
 		Metrics:       auditstore.NewMetrics(metrics.New("integration")),
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SigningKey:    auditSigningKey,
 		WriteTimeout:  30 * time.Second,
 		RetryDelay:    100 * time.Millisecond,
 		MaxRetryDelay: time.Second,

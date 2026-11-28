@@ -23,6 +23,8 @@ type configuration struct {
 	retryDelay    time.Duration
 	maxRetryDelay time.Duration
 
+	signingKeyFile string
+
 	store clickhouse.Config
 }
 
@@ -40,6 +42,8 @@ func load(parser *config.Parser) (configuration, error) {
 		fetchMaxWait:  parser.Duration("SEAGULL_AUDIT_WRITER_FETCH_MAX_WAIT", time.Second, 10*time.Millisecond, time.Minute),
 		retryDelay:    parser.Duration("SEAGULL_AUDIT_WRITER_RETRY_DELAY", time.Second, 100*time.Millisecond, time.Minute),
 		maxRetryDelay: parser.Duration("SEAGULL_AUDIT_WRITER_RETRY_DELAY_MAX", 30*time.Second, time.Second, 10*time.Minute),
+
+		signingKeyFile: parser.RequiredFilePath("SEAGULL_AUDIT_WRITER_SIGNING_KEY"),
 
 		store: clickhouse.LoadConfig("SEAGULL_AUDIT_STORE", parser),
 	}

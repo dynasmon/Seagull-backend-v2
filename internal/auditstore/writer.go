@@ -3,6 +3,7 @@ package auditstore
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,8 @@ type WriterOptions struct {
 	Quarantine    Quarantine
 	Metrics       *Metrics
 	Logger        *slog.Logger
+	SigningKey    ed25519.PrivateKey
+	Now           func() time.Time
 	WriteTimeout  time.Duration
 	RetryDelay    time.Duration
 	MaxRetryDelay time.Duration
@@ -32,6 +35,8 @@ type Writer struct {
 	quarantine    Quarantine
 	metrics       *Metrics
 	logger        *slog.Logger
+	key           ed25519.PrivateKey
+	now           func() time.Time
 	writeTimeout  time.Duration
 	retryDelay    time.Duration
 	maxRetryDelay time.Duration
@@ -54,6 +59,9 @@ func NewWriter(options WriterOptions) (*Writer, error) {
 	case options.RetryDelay <= 0 || options.MaxRetryDelay < options.RetryDelay:
 		return nil, errors.New("the audit writer needs a retry delay below its ceiling")
 	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
 
 	return &Writer{
 		source:        options.Source,
@@ -61,6 +69,8 @@ func NewWriter(options WriterOptions) (*Writer, error) {
 		quarantine:    options.Quarantine,
 		metrics:       options.Metrics,
 		logger:        options.Logger,
+		key:           options.SigningKey,
+		now:           options.Now,
 		writeTimeout:  options.WriteTimeout,
 		retryDelay:    options.RetryDelay,
 		maxRetryDelay: options.MaxRetryDelay,

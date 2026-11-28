@@ -3,6 +3,7 @@ GO ?= go
 MODULE := github.com/dynasmon/Seagull-backend-v2
 DIST ?= dist
 PKI ?= .local/pki
+AUDIT_SIGNING ?= .local/audit-signing
 HOSTS ?= localhost,127.0.0.1
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_TEST := docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml
@@ -21,7 +22,7 @@ SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
         test-load test-alerts record-agent-answers record-starting-rules bench build images scan-images \
-        scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki up \
+        scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key up \
         upgrade-backbone down logs clean verify
 
 help:
@@ -44,6 +45,7 @@ help:
 	@echo "scan-infrastructure report what is known of the images this project runs and builds on"
 	@echo "dev-pki             mint development certificates into $(PKI) for HOSTS, keeping what still serves"
 	@echo "rotate-dev-pki      mint new development authorities, which every enrolled agent stops trusting"
+	@echo "dev-audit-key       generate the development key audit-writer seals the trail with into $(AUDIT_SIGNING), once"
 	@echo "up                  start the local stack"
 	@echo "upgrade-backbone    stop the local stack and walk its backbone volume up every Redpanda release it missed"
 	@echo "down                stop the local stack and drop its volumes"
@@ -180,7 +182,14 @@ dev-pki:
 rotate-dev-pki:
 	$(GO) run ./tools/devpki -directory $(PKI) -hosts $(HOSTS) -rotate
 
-up: dev-pki
+dev-audit-key:
+	@mkdir -p $(AUDIT_SIGNING) && chmod 700 $(AUDIT_SIGNING)
+	@[ -s $(AUDIT_SIGNING)/signing-key.pem ] || \
+	  (umask 077 && openssl genpkey -algorithm ed25519 -out $(AUDIT_SIGNING)/signing-key.pem)
+	@openssl pkey -in $(AUDIT_SIGNING)/signing-key.pem -pubout -out $(AUDIT_SIGNING)/public-key.pem
+	@echo "audit signing key   $(AUDIT_SIGNING)/signing-key.pem (public half $(AUDIT_SIGNING)/public-key.pem)"
+
+up: dev-pki dev-audit-key
 	@mkdir -p .local/signing
 	SEAGULL_REVISION=$(REVISION) SEAGULL_RUNTIME_USER="$$(id -u):$$(id -g)" $(COMPOSE) up -d --build
 

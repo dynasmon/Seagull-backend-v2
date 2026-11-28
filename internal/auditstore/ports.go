@@ -1,6 +1,10 @@
 package auditstore
 
-import "context"
+import (
+	"context"
+
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+)
 
 const (
 	ReasonUndecodable       = "undecodable"
@@ -35,13 +39,18 @@ type Head struct {
 	Offset    int64
 }
 
-// The store is where every chain stands; the writer keeps nothing between
-// batches. Chained answers, for each chain asked about, which of the event
-// identifiers asked it holds and at what sequence.
+// The store is where every chain stands and where it was last sealed; the
+// writer keeps nothing between batches. Sealed answers each chain's newest
+// checkpoint: the highest sequence, then the earliest signed, then the smaller
+// signature, so writers that raced go on from the same one. Chained answers, for
+// each chain asked about, which of the event identifiers asked it holds and at
+// what sequence.
 type Store interface {
+	Sealed(ctx context.Context, chains []string) (map[string]*auditv1.Checkpoint, error)
 	Chained(ctx context.Context, asked map[string][]string) (map[string]map[string]uint64, error)
 	Heads(ctx context.Context, chains []string) (map[string]Head, error)
 	Append(ctx context.Context, rows []Row) error
+	AppendCheckpoints(ctx context.Context, checkpoints []*auditv1.Checkpoint) error
 }
 
 type Refused struct {

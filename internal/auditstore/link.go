@@ -18,6 +18,7 @@ type admitted struct {
 
 type linked struct {
 	rows       []Row
+	heads      map[string]Head
 	replayed   int
 	duplicates int
 	misplaced  []Refused
@@ -94,6 +95,7 @@ func link(batch []admitted, heads map[string]Head, chained map[string]map[string
 		}
 		appended[name][id] = true
 	}
+	result.heads = standing
 	return result, nil
 }
 

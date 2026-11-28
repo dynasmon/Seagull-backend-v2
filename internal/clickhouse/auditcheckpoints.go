@@ -40,6 +40,26 @@ func auditCheckpointValues(checkpoint *auditv1.Checkpoint) []any {
 	}
 }
 
+func (s *AuditStore) AppendCheckpoints(ctx context.Context, checkpoints []*auditv1.Checkpoint) error {
+	if len(checkpoints) == 0 {
+		return nil
+	}
+	batch, err := s.connection.PrepareBatch(ctx, s.sealing)
+	if err != nil {
+		return fmt.Errorf("open a batch on %s: %w", auditCheckpointsTable, err)
+	}
+	for _, checkpoint := range checkpoints {
+		if err := batch.Append(auditCheckpointValues(checkpoint)...); err != nil {
+			_ = batch.Abort()
+			return fmt.Errorf("add the checkpoint at %d of a chain to the batch: %w", checkpoint.GetSequence(), err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		return fmt.Errorf("write %d rows to %s: %w", len(checkpoints), auditCheckpointsTable, err)
+	}
+	return nil
+}
+
 // One read per chain, each fixing the chain so the store reads the end of it
 // backwards along its sorting key. Of two checkpoints at the newest sequence,
 // which only writers that raced leave, the earliest signed is the one the chain

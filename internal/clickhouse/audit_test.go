@@ -22,27 +22,32 @@ func TestTheAuditAdapterInsertsIntoTheColumnsTheSchemaCreates(t *testing.T) {
 // take an entry its chain still starts from, and a partition must never drop a
 // stretch from the middle of a chain.
 func TestTheAuditTrailIsKeptEveryRowAsItWasWritten(t *testing.T) {
-	created := 0
-	for _, applied := range migrations {
-		for _, statement := range applied.statements {
-			lowered := strings.ToLower(statement)
-			if !strings.Contains(lowered, "create table if not exists "+auditEntriesTable) {
-				continue
-			}
-			created++
-			for _, held := range []string{"engine = mergetree\n", "order by (chain, sequence)", "event_id type bloom_filter"} {
-				if !strings.Contains(lowered, held) {
-					t.Errorf("%s does not declare %q:\n%s", applied, held, statement)
+	for table, declared := range map[string][]string{
+		auditEntriesTable:     {"engine = mergetree\n", "order by (chain, sequence)", "event_id type bloom_filter"},
+		auditCheckpointsTable: {"engine = mergetree\n", "order by (chain, sequence)"},
+	} {
+		created := 0
+		for _, applied := range migrations {
+			for _, statement := range applied.statements {
+				lowered := strings.ToLower(statement)
+				if !strings.Contains(lowered, "create table if not exists "+table+"\n") {
+					continue
 				}
-			}
-			for _, refused := range []string{"replacingmergetree", "collapsingmergetree", "partition by", "ttl "} {
-				if strings.Contains(lowered, refused) {
-					t.Errorf("%s declares %q on %s", applied, refused, auditEntriesTable)
+				created++
+				for _, held := range declared {
+					if !strings.Contains(lowered, held) {
+						t.Errorf("%s does not declare %q:\n%s", applied, held, statement)
+					}
+				}
+				for _, refused := range []string{"replacingmergetree", "collapsingmergetree", "partition by", "ttl "} {
+					if strings.Contains(lowered, refused) {
+						t.Errorf("%s declares %q on %s", applied, refused, table)
+					}
 				}
 			}
 		}
-	}
-	if created != 1 {
-		t.Errorf("%s is created by %d migrations", auditEntriesTable, created)
+		if created != 1 {
+			t.Errorf("%s is created by %d migrations", table, created)
+		}
 	}
 }

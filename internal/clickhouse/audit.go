@@ -65,10 +65,14 @@ type AuditStore struct {
 	connection driver.Conn
 	database   string
 	insert     string
+	sealing    string
 }
 
 func NewAuditStore(configuration Config) (*AuditStore, error) {
 	if err := auditEntriesAgreeWithSchema(); err != nil {
+		return nil, err
+	}
+	if err := auditCheckpointsAgreeWithSchema(); err != nil {
 		return nil, err
 	}
 	connection, err := connect(configuration)
@@ -79,6 +83,7 @@ func NewAuditStore(configuration Config) (*AuditStore, error) {
 		connection: connection,
 		database:   configuration.Database,
 		insert:     fmt.Sprintf("INSERT INTO %s (%s)", auditEntriesTable, strings.Join(auditEntryColumns, ", ")),
+		sealing:    fmt.Sprintf("INSERT INTO %s (%s)", auditCheckpointsTable, strings.Join(auditCheckpointColumns, ", ")),
 	}, nil
 }
 
@@ -236,7 +241,10 @@ func (s *AuditStore) VerifySchema(ctx context.Context) error {
 		return fmt.Errorf("the audit store is missing %d migration(s): %s — run store-migrator",
 			len(outstanding), strings.Join(names, ", "))
 	}
-	return columnsPresent(ctx, s.connection, s.database, auditEntriesTable, auditEntryColumns)
+	if err := columnsPresent(ctx, s.connection, s.database, auditEntriesTable, auditEntryColumns); err != nil {
+		return err
+	}
+	return columnsPresent(ctx, s.connection, s.database, auditCheckpointsTable, auditCheckpointColumns)
 }
 
 func (s *AuditStore) Close() error { return s.connection.Close() }

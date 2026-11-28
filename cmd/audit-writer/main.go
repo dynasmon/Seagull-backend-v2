@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/auditstore"
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/clickhouse"
@@ -30,6 +33,18 @@ func main() {
 // audits, which hand their events to the backbone and go on.
 func writer(ctx context.Context) error {
 	settings, err := load(config.FromEnvironment())
+	if err != nil {
+		return err
+	}
+
+	// Read once and kept in this process alone, the only one that seals the
+	// trail. A writer that cannot read its key does not start, since a trail
+	// chained without checkpoints is one whose tail can be removed unseen.
+	signingKeyPEM, err := os.ReadFile(settings.signingKeyFile)
+	if err != nil {
+		return fmt.Errorf("read the audit signing key: %w", err)
+	}
+	signingKey, err := audit.ParseSigningKey(signingKeyPEM)
 	if err != nil {
 		return err
 	}
@@ -104,6 +119,7 @@ func writer(ctx context.Context) error {
 		Quarantine:    quarantine{topic: refused},
 		Metrics:       auditstore.NewMetrics(platform.Metrics()),
 		Logger:        platform.Logger(),
+		SigningKey:    signingKey,
 		WriteTimeout:  settings.store.Timeout,
 		RetryDelay:    settings.retryDelay,
 		MaxRetryDelay: settings.maxRetryDelay,
@@ -122,6 +138,7 @@ func writer(ctx context.Context) error {
 		slog.String("group", serviceName),
 		slog.Int("batch_records", settings.batchRecords),
 		slog.String("store_database", settings.store.Database),
+		slog.String("signing_key_id", hex.EncodeToString(audit.KeyID(signingKey.Public().(ed25519.PublicKey)))),
 	)
 
 	return platform.Run(ctx)

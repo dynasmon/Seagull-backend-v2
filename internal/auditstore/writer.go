@@ -54,6 +54,8 @@ func NewWriter(options WriterOptions) (*Writer, error) {
 		return nil, errors.New("the audit writer needs metrics")
 	case options.Logger == nil:
 		return nil, errors.New("the audit writer needs a logger")
+	case len(options.SigningKey) != ed25519.PrivateKeySize:
+		return nil, errors.New("the audit writer needs the Ed25519 key it seals the chains with")
 	case options.WriteTimeout <= 0:
 		return nil, errors.New("the audit writer needs a positive write budget")
 	case options.RetryDelay <= 0 || options.MaxRetryDelay < options.RetryDelay:
@@ -91,9 +93,9 @@ func (w *Writer) handle(ctx context.Context, records []Record) error {
 
 	delay := w.retryDelay
 	for attempt := 1; ; attempt++ {
-		result, err := w.persist(ctx, batch, refused)
+		result, sealed, err := w.persist(ctx, batch, refused)
 		if err == nil {
-			w.metrics.stored(result, refused)
+			w.metrics.stored(result, refused, sealed)
 			w.report(slices.Concat(refused, result.misplaced))
 			return nil
 		}
@@ -101,7 +103,7 @@ func (w *Writer) handle(ctx context.Context, records []Record) error {
 			return ctx.Err()
 		}
 
-		w.metrics.retried(errors.Is(err, errUnordered))
+		w.metrics.retried(err)
 		w.logger.Error("audit_batch_not_durable",
 			slog.Int("attempt", attempt),
 			slog.Int("events", len(batch)),
@@ -119,39 +121,62 @@ func (w *Writer) handle(ctx context.Context, records []Record) error {
 	}
 }
 
-func (w *Writer) persist(ctx context.Context, batch []admitted, refused []Refused) (linked, error) {
+// A checkpoint lands only after the entries it seals, so the newest checkpoint
+// is read before the heads: a later read sees everything an earlier one did,
+// and a head behind a checkpoint read first is a chain that lost entries.
+func (w *Writer) persist(ctx context.Context, batch []admitted, refused []Refused) (linked, int, error) {
 	writeCtx, cancel := context.WithTimeout(ctx, w.writeTimeout)
 	defer cancel()
 
-	var result linked
+	var (
+		result      linked
+		checkpoints []*auditv1.Checkpoint
+	)
 	if len(batch) > 0 {
+		chains := chainsOf(batch)
+		sealed, err := w.store.Sealed(writeCtx, chains)
+		if err != nil {
+			return linked{}, 0, fmt.Errorf("decide %d audit events: %w", len(batch), err)
+		}
 		chained, err := w.store.Chained(writeCtx, asked(batch))
 		if err != nil {
-			return linked{}, fmt.Errorf("decide %d audit events: %w", len(batch), err)
+			return linked{}, 0, fmt.Errorf("decide %d audit events: %w", len(batch), err)
 		}
-		heads, err := w.store.Heads(writeCtx, chainsOf(batch))
+		heads, err := w.store.Heads(writeCtx, chains)
 		if err != nil {
-			return linked{}, fmt.Errorf("decide %d audit events: %w", len(batch), err)
+			return linked{}, 0, fmt.Errorf("decide %d audit events: %w", len(batch), err)
 		}
 		if result, err = link(batch, heads, chained); err != nil {
-			return linked{}, err
+			return linked{}, 0, err
+		}
+		moved, err := unsealed(chains, heads, result, sealed)
+		if err != nil {
+			return linked{}, 0, err
+		}
+		if checkpoints, err = w.seal(moved, sealed); err != nil {
+			return linked{}, 0, err
 		}
 		if len(result.rows) > 0 {
 			started := time.Now()
 			if err := w.store.Append(writeCtx, result.rows); err != nil {
-				return linked{}, fmt.Errorf("append %d audit entries: %w", len(result.rows), err)
+				return linked{}, 0, fmt.Errorf("append %d audit entries: %w", len(result.rows), err)
 			}
 			w.metrics.wrote(time.Since(started))
+		}
+		if len(checkpoints) > 0 {
+			if err := w.store.AppendCheckpoints(writeCtx, checkpoints); err != nil {
+				return linked{}, 0, fmt.Errorf("seal %d audit chains: %w", len(checkpoints), err)
+			}
 		}
 	}
 
 	quarantined := slices.Concat(refused, result.misplaced)
 	if len(quarantined) > 0 {
 		if err := w.quarantine.Publish(writeCtx, quarantined); err != nil {
-			return linked{}, fmt.Errorf("quarantine %d audit records: %w", len(quarantined), err)
+			return linked{}, 0, fmt.Errorf("quarantine %d audit records: %w", len(quarantined), err)
 		}
 	}
-	return result, nil
+	return result, len(checkpoints), nil
 }
 
 func (w *Writer) report(quarantined []Refused) {

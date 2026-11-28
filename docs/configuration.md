@@ -568,25 +568,35 @@ batch is durable; a decision is never skipped to make progress.
 | `SEAGULL_AUDIT_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits before returning short |
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
+| `SEAGULL_AUDIT_WRITER_SIGNING_KEY` | required | the Ed25519 private key the checkpoints are sealed with, one PKCS#8 PEM block as `openssl genpkey -algorithm ed25519` writes it; held by this process alone |
 | `SEAGULL_AUDIT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
-| `SEAGULL_AUDIT_STORE_DATABASE` | `seagull` | the database holding `audit_entries` |
+| `SEAGULL_AUDIT_STORE_DATABASE` | `seagull` | the database holding `audit_entries` and `audit_checkpoints` |
 | `SEAGULL_AUDIT_STORE_USER` | `seagull` | |
 | `SEAGULL_AUDIT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
-| `SEAGULL_AUDIT_STORE_TIMEOUT` | `30s` | budget for one attempt, its two reads and its insert, and to dial |
+| `SEAGULL_AUDIT_STORE_TIMEOUT` | `30s` | budget for one attempt, its three reads and its two inserts, and to dial |
 | `SEAGULL_AUDIT_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_AUDIT_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_AUDIT_STORE_TLS_SERVER_NAME` | unset | name the store certificate must carry; the dialled host when unset |
 
-The only consumer of `security.audit` and the only process that writes
-`audit_entries`. A store outage costs how current the trail is and is retried
-until the batch is durable; an event is never skipped to make progress, and the
-components it audits never wait on it. What it did with each record is counted:
+The only consumer of `security.audit`, the only process that writes
+`audit_entries` and `audit_checkpoints`, and the only one that holds the key the
+trail is sealed with. A store outage costs how current the trail is and is
+retried until the batch is durable; an event is never skipped to make progress,
+and the components it audits never wait on it. It logs the identifier of its key
+when it starts (`signing_key_id`, the SHA-256 of the public key, which every
+checkpoint names). What it did with each record is counted:
 
 ```text
 seagull_auditstore_events_total{outcome="chained|replayed|duplicate|quarantined"}
 seagull_auditstore_refusals_total{reason="undecodable|contract_violation|misplaced"}
-seagull_auditstore_batches_total{outcome="stored|retried|unordered"}
+seagull_auditstore_batches_total{outcome="stored|retried|unordered|diverged"}
+seagull_auditstore_checkpoints_total
 ```
+
+A batch counted `diverged` is one the writer refuses to decide on, see "The
+audit trail": it is retried, and the writer stops there, every partition it
+reads with it, until the store's chain is made whole again. Nothing is skipped:
+what arrives meanwhile waits in the topic.
 
 ### assessment-projector
 
@@ -1433,6 +1443,58 @@ writers read as one entry. It is ordered by chain and sequence, carries a bloom
 filter on `event_id` for the writer's lookups, and has no partition and no TTL:
 an entry leaves only with every entry before it once a signed checkpoint has
 sealed them, and a chain's newest entry never does.
+
+**Every batch ends with the chains it moved sealed.** A digest chain has no key,
+so whoever can write the store could otherwise remove a chain's tail, or rewrite
+it, without a trace. After a batch's entries are stored and before its position
+is committed, the writer signs where each chain it moved stands, as
+`seagull.audit.v1.Checkpoint` writes it down: the chain's newest sequence and its
+digest, how much of the chain was pruned, the digest of the checkpoint before it,
+the key's identifier and the time it signed, Ed25519 over all of it. They are
+kept in `audit_checkpoints`, field for field and to the nanosecond of the
+signature, so a checkpoint read back verifies with the public key alone and
+nobody who verifies can sign one. A chain is never left unsigned beyond the
+batch that moved it, quiet ones included; a batch that moved nothing, and a
+reading of the topic again, seal nothing; a writer stopped between a batch's
+entries and its checkpoints seals them when the batch is delivered again. A
+checkpoint is never signed earlier than the one it follows, whatever the clock
+says. A writer that lost its partition and has not noticed may seal records its
+successor also sealed: both checkpoints are true and signed, and the chain goes on
+from the newest (the highest sequence, then the earliest signed), so a chain's
+checkpoints are verified by following `previous` back from its newest. One left
+off that path, which only such a race leaves, is held to its signature and its
+digest like any other, and is superseded rather than forged.
+
+**A chain is never extended from behind where it was sealed.** The writer reads
+each chain's newest checkpoint before where the chain stands. A chain the store
+holds behind it lost entries the writer signed for, and one whose entry at the
+sealed sequence is another than the one sealed, where the writer reads it (the
+chain's newest entry, or one the batch makes again), had it replaced: the batch is
+not decided on, it is retried and counted `diverged`, and the writer stops there
+with every partition it reads, so the sequences stay free, no event is skipped and
+the checkpoint still proves what was there. The chain is made whole either by
+putting the removed entries back, after which the waiting batch goes through, or
+by reading the topic again from before them (stop `audit-writer`, reset its group
+to that position within the topic's retention, start it): an entry is a function
+of the topic, so they are made again, identical, and the chain goes on past its
+seal. A gap larger than one batch needs `SEAGULL_AUDIT_WRITER_BATCH_RECORDS`
+raised for that reading. What is altered deeper in a chain is found by verifying
+it.
+
+**The key is the installation's.** It is generated once, held by
+`audit-writer` alone and never by a process the trail audits, and its public half
+is what a reviewer verifies with:
+
+```sh
+(umask 077 && openssl genpkey -algorithm ed25519 -out signing-key.pem)
+openssl pkey -in signing-key.pem -pubout -out public-key.pem
+```
+
+`make up` does it once into `.local/audit-signing`, which Compose mounts into
+`audit-writer` and nothing else. `audit_checkpoints` is a `MergeTree` as
+`audit_entries` is, ordered by chain and sequence with no partition and no TTL:
+two checkpoints at one sequence are both kept, and a checkpoint leaves only with
+the chain it seals.
 
 ## Vulnerability dispositions
 

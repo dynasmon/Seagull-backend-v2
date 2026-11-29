@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/detection"
 	"github.com/dynasmon/Seagull-backend-v2/internal/rulefile"
@@ -46,7 +47,7 @@ func (r rulesets) Check(documents []*rulesetv1.Document) (*rulesetv1.ValidationR
 // Nothing is published that does not compile, and nothing is published whose
 // own cases do not hold: an estate may ship a rule nobody wrote a case for, and
 // may not ship one whose case says it is wrong.
-func (r rulesets) Publish(ctx context.Context, request *rulesetv1.PublishRequest, by string, at time.Time) (*rulesetv1.PublishResponse, error) {
+func (r rulesets) Publish(ctx context.Context, request *rulesetv1.PublishRequest, by string, at time.Time, draft audit.Draft) (*rulesetv1.PublishResponse, error) {
 	validation, written := r.compile(request.GetDocuments())
 	answer := &rulesetv1.PublishResponse{RulesetId: validation.GetRulesetId(), Validation: validation}
 	if !validation.GetValid() {
@@ -109,7 +110,7 @@ func (r rulesets) Version(id string) (*rulesetv1.Version, bool) {
 	return version.Encode(), true
 }
 
-func (r rulesets) Activate(ctx context.Context, id, note, by string, at time.Time) (*rulesetv1.ActivationResponse, error) {
+func (r rulesets) Activate(ctx context.Context, id, note, by string, at time.Time, draft audit.Draft) (*rulesetv1.ActivationResponse, error) {
 	if !r.catalogue.Published(ruleset.ID(id)) {
 		return nil, control.ErrUnknownRuleset
 	}

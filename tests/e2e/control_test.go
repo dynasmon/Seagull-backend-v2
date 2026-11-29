@@ -19,6 +19,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/devpki"
@@ -549,7 +550,7 @@ func (r *recordingRulesets) Check([]*rulesetv1.Document) (*rulesetv1.ValidationR
 	return r.Validate(nil), &rulesetv1.CheckResponse{Held: true, Rules: 1, Cases: 1}
 }
 
-func (r *recordingRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time) (*rulesetv1.PublishResponse, error) {
+func (r *recordingRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time, _ audit.Draft) (*rulesetv1.PublishResponse, error) {
 	r.published = append(r.published, by)
 	return &rulesetv1.PublishResponse{RulesetId: "e2e01", Published: true, Validation: r.Validate(nil)}, nil
 }
@@ -565,7 +566,7 @@ func (r *recordingRulesets) Version(id string) (*rulesetv1.Version, bool) {
 	return &rulesetv1.Version{Id: id}, true
 }
 
-func (r *recordingRulesets) Activate(_ context.Context, id, _, by string, _ time.Time) (*rulesetv1.ActivationResponse, error) {
+func (r *recordingRulesets) Activate(_ context.Context, id, _, by string, _ time.Time, _ audit.Draft) (*rulesetv1.ActivationResponse, error) {
 	if id != "e2e01" {
 		return nil, control.ErrUnknownRuleset
 	}

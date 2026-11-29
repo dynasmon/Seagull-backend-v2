@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
@@ -106,7 +107,7 @@ func TestPublishingKeepsTheIdTheValidationReported(t *testing.T) {
 	held := documents(t)
 
 	validation := administrator.Validate(held)
-	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held, Note: "first"}, "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held, Note: "first"}, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -133,11 +134,11 @@ func TestRulesPublishedAgainAreNotWrittenAgainAndKeepWhoPublishedThemFirst(t *te
 	administrator, written := administer(t)
 	held := documents(t)
 
-	first, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published)
+	first, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published, audit.Draft{})
 	if err != nil || !first.GetPublished() {
 		t.Fatalf("publish: %v %v", err, first.GetValidation().GetFaults())
 	}
-	again, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-admin", published.Add(time.Hour))
+	again, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-admin", published.Add(time.Hour), audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish the same rules again: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestARulesetThatDoesNotCompileNeverReachesTheLog(t *testing.T) {
 	administrator, written := administer(t)
 
 	broken := []*rulesetv1.Document{{Name: "broken.yml", Content: []byte("schema_version: 1\nrules:\n  - id: nope\n")}}
-	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: broken}, "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: broken}, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -202,7 +203,7 @@ rules:
           authentication.outcome: success
 `)}}
 
-	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -256,7 +257,7 @@ func TestARulesetHeavierThanItsTopicCarriesIsRefusedAndNeverReachesTheLog(t *tes
 			}
 			administrator, written := administer(t)
 
-			answer, err := administrator.Publish(context.Background(), request, "dev-engineer", published)
+			answer, err := administrator.Publish(context.Background(), request, "dev-engineer", published, audit.Draft{})
 			if err != nil {
 				t.Fatalf("a ruleset no topic would carry was answered as an unavailable backbone: %v", err)
 			}
@@ -274,7 +275,7 @@ func TestNothingIsRememberedWhenTheLogRefusesIt(t *testing.T) {
 	administrator, written := administer(t)
 	written.refuse = errors.New("the backbone is unreachable")
 
-	if _, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: documents(t)}, "dev-engineer", published); err == nil {
+	if _, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: documents(t)}, "dev-engineer", published, audit.Draft{}); err == nil {
 		t.Fatal("a ruleset the log refused was reported as published")
 	}
 	if len(administrator.List().GetVersions()) != 0 {
@@ -286,16 +287,16 @@ func TestActivatingWalksForwardAndBackAndOnlyOverPublishedRulesets(t *testing.T)
 	administrator, _ := administer(t)
 	held := documents(t)
 
-	first, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published)
+	first, err := administrator.Publish(context.Background(), &rulesetv1.PublishRequest{Documents: held}, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 
-	if _, err := administrator.Activate(context.Background(), "0000", "", "dev-engineer", published); !errors.Is(err, control.ErrUnknownRuleset) {
+	if _, err := administrator.Activate(context.Background(), "0000", "", "dev-engineer", published, audit.Draft{}); !errors.Is(err, control.ErrUnknownRuleset) {
 		t.Fatalf("activating something nobody published answered %v", err)
 	}
 
-	activated, err := administrator.Activate(context.Background(), first.GetRulesetId(), "rolling out", "dev-engineer", published)
+	activated, err := administrator.Activate(context.Background(), first.GetRulesetId(), "rolling out", "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("activate: %v", err)
 	}

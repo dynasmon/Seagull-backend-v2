@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ruleset"
 )
@@ -55,7 +56,7 @@ func TestAnUpgradeBringsItsRulesAndThePointerFollowsWhileItIsTheInstallations(t 
 func TestAnUpgradeLeavesTheRulesetAPersonActivated(t *testing.T) {
 	for name, choose := range map[string]func(*testing.T, rulesets) string{
 		"rules of their own": func(t *testing.T, administrator rulesets) string {
-			answer, err := administrator.Publish(context.Background(), document("local.yml", invalidUser), "dev-engineer", published)
+			answer, err := administrator.Publish(context.Background(), document("local.yml", invalidUser), "dev-engineer", published, audit.Draft{})
 			if err != nil || !answer.GetPublished() {
 				t.Fatalf("publish rules of their own: %v %v", err, answer.GetValidation().GetFaults())
 			}
@@ -70,7 +71,7 @@ func TestAnUpgradeLeavesTheRulesetAPersonActivated(t *testing.T) {
 			start(t, administrator, tree(map[string]string{"ssh.yml": sessionOpened(1, "medium")}))
 
 			chosen := choose(t, administrator)
-			if _, err := administrator.Activate(context.Background(), chosen, "staying here", "dev-engineer", published); err != nil {
+			if _, err := administrator.Activate(context.Background(), chosen, "staying here", "dev-engineer", published, audit.Draft{}); err != nil {
 				t.Fatalf("activate: %v", err)
 			}
 			recorded := len(written.records)
@@ -98,7 +99,7 @@ func TestStartingRulesTheLogContradictsAreReportedAndNothingIsWritten(t *testing
 	start(t, administrator, tree(map[string]string{"ssh.yml": sessionOpened(1, "medium")}))
 	shipped := administrator.List().GetActive().GetRulesetId()
 
-	answer, err := administrator.Publish(context.Background(), document("local.yml", sessionOpened(2, "critical")), "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), document("local.yml", sessionOpened(2, "critical")), "dev-engineer", published, audit.Draft{})
 	if err != nil || !answer.GetPublished() {
 		t.Fatalf("publish the next revision: %v %v", err, answer.GetValidation().GetFaults())
 	}
@@ -132,7 +133,7 @@ func TestStartingRulesTheLogContradictsAreReportedAndNothingIsWritten(t *testing
 // so they are pointed at as they stand and keep who published them first.
 func TestStartingRulesAPersonAlreadyPublishedAreActivatedAndNotPublishedAgain(t *testing.T) {
 	administrator, written := administer(t)
-	answer, err := administrator.Publish(context.Background(), document("ssh.yml", sessionOpened(1, "medium")), "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), document("ssh.yml", sessionOpened(1, "medium")), "dev-engineer", published, audit.Draft{})
 	if err != nil || !answer.GetPublished() {
 		t.Fatalf("publish: %v %v", err, answer.GetValidation().GetFaults())
 	}

@@ -35,7 +35,7 @@ func TestACallerNamingNoTenantReachesNoRecordOnPostgresql(t *testing.T) {
 	recorded(t, store, mustConsider(t, raised))
 	told := openedFrom(t, tenant, tenant+"-story", at, 0)
 	opened(t, store.Incidents(), told)
-	if _, err := store.AgentPolicies().Publish(ctx, newPolicySigner(t).accepted(t, tenant, 1, agentID)); err != nil {
+	if _, err := store.AgentPolicies().Publish(ctx, newPolicySigner(t).accepted(t, tenant, 1, agentID), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 		t.Fatalf("publish a policy: %v", err)
 	}
 

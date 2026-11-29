@@ -45,7 +45,7 @@ func newStubPolicies(agents *stubAgents) *stubPolicies {
 	return &stubPolicies{agents: agents, held: map[string][]agentpolicy.Accepted{}}
 }
 
-func (s *stubPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted) (*policyv1.PublishedPolicy, error) {
+func (s *stubPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted, _ audit.Draft) (*policyv1.PublishedPolicy, error) {
 	if s.unreached != nil {
 		return nil, s.unreached
 	}
@@ -408,7 +408,7 @@ func publish(t *testing.T, published *stubPolicies, envelope *policyv1.SignedPol
 	if err != nil {
 		t.Fatalf("accept the policy: %v", err)
 	}
-	if _, err := published.Publish(t.Context(), accepted); err != nil {
+	if _, err := published.Publish(t.Context(), accepted, audit.Draft{}); err != nil {
 		t.Fatalf("publish the policy: %v", err)
 	}
 	return accepted

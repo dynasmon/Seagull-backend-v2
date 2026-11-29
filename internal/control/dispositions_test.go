@@ -78,6 +78,7 @@ func dispositionListener(t *testing.T, h *harness, kept *stubDispositions) http.
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: newStubAgents(), Admissions: &stubAdmissions{}, Policies: newStubPolicies(nil),

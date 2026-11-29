@@ -9,9 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/log"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/ratelimit"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 // Authentication and authorisation carry different codes at different statuses:
@@ -156,6 +159,8 @@ func NewGuard(options GuardOptions) (*Guard, error) {
 		return nil, errors.New("a guard needs metrics: a refusal nobody counts is one nobody notices")
 	case options.Logger == nil:
 		return nil, errors.New("a guard needs a logger: authentication failures have to be auditable")
+	case options.Trail == nil:
+		return nil, errors.New("a guard needs an audit trail: a refusal of a known caller is recorded")
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -175,7 +180,7 @@ func (g *Guard) Handle(route string, requirement Requirement, next http.Handler)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller, refusal := g.admit(r, requirement)
 		if refusal != nil {
-			g.refuse(w, r, route, caller.Subject, refusal)
+			g.refuse(w, r, route, caller, requirement, refusal)
 			return
 		}
 
@@ -188,48 +193,54 @@ func (g *Guard) Handle(route string, requirement Requirement, next http.Handler)
 }
 
 type refusal struct {
-	status int
-	code   string
-	detail string
+	status    int
+	code      string
+	detail    string
+	action    auditv1.Event_Action
+	presented string
 }
 
 func (g *Guard) admit(r *http.Request, requirement Requirement) (Caller, *refusal) {
 	if !requirement.valid() {
-		return Caller{}, &refusal{http.StatusInternalServerError, CodeUnguarded, "this route was registered without saying what it requires"}
+		return Caller{}, &refusal{http.StatusInternalServerError, CodeUnguarded, "this route was registered without saying what it requires", auditv1.Event_ACTION_UNSPECIFIED, ""}
 	}
 
 	certificate := clientCertificate(r)
 	if certificate == nil {
 		g.metrics.authenticated(CodeNoCertificate)
-		return Caller{}, &refusal{http.StatusUnauthorized, CodeNoCertificate, "the connection carries no verified client certificate"}
+		return Caller{}, &refusal{http.StatusUnauthorized, CodeNoCertificate, "the connection carries no verified client certificate", auditv1.Event_ACTION_UNSPECIFIED, ""}
 	}
 
 	caller := Caller{Subject: certificate.Subject.CommonName, Binding: authz.Fingerprint(certificate)}
 	if !authz.ValidSubject(caller.Subject) {
 		g.metrics.authenticated(CodeUnknownSubject)
-		return Caller{}, &refusal{http.StatusUnauthorized, CodeUnknownSubject, "the certificate carries no usable subject"}
+		return Caller{}, &refusal{http.StatusUnauthorized, CodeUnknownSubject, "the certificate carries no usable subject", auditv1.Event_ACTION_UNSPECIFIED, ""}
 	}
 
 	// Spent before the session is read, so that a caller cannot use a flood of
 	// tokens to make the process do signature work on their behalf.
 	if g.limiter != nil && !g.limiter.Allow(caller.Subject) {
 		g.metrics.limited()
-		return caller, &refusal{http.StatusTooManyRequests, CodeRateLimited, "this caller is spending more than its share"}
+		return caller, &refusal{http.StatusTooManyRequests, CodeRateLimited, "this caller is spending more than its share", auditv1.Event_ACTION_UNSPECIFIED, ""}
 	}
 
 	if token, offered := bearer(r); offered {
 		session, err := g.sessions.Verify(token, caller.Binding, g.now())
 		if err != nil {
-			return caller, g.tokenRefusal(err)
+			refused := g.tokenRefusal(err)
+			refused.presented = session.ID()
+			return caller, refused
 		}
 		if session.Subject() != caller.Subject {
 			g.metrics.authenticated(CodeWrongCertificate)
-			return caller, &refusal{http.StatusUnauthorized, CodeWrongCertificate, "the token names a different caller than the certificate"}
+			return caller, &refusal{http.StatusUnauthorized, CodeWrongCertificate, "the token names a different caller than the certificate",
+				auditv1.Event_ACTION_SESSION_REFUSED, session.ID()}
 		}
 		caller.Session = session
 	} else if requirement.need != needCertificate {
 		g.metrics.authenticated(CodeNoSession)
-		return caller, &refusal{http.StatusUnauthorized, CodeNoSession, "this route needs a session; open one first"}
+		return caller, &refusal{http.StatusUnauthorized, CodeNoSession, "this route needs a session; open one first",
+			auditv1.Event_ACTION_SESSION_REFUSED, ""}
 	}
 
 	g.metrics.authenticated("allowed")
@@ -240,7 +251,11 @@ func (g *Guard) admit(r *http.Request, requirement Requirement) (Caller, *refusa
 	if err != nil {
 		decision := authz.Decision{Reason: authz.NoGrant, Permission: requirement.permission}
 		g.metrics.decided(decision)
-		return caller, &refusal{http.StatusForbidden, CodeNoGrant, "the policy binds no roles to this caller"}
+		refused := &refusal{http.StatusForbidden, CodeNoGrant, "the policy binds no roles to this caller", auditv1.Event_ACTION_PERMISSION_DENIED, ""}
+		if requirement.need == needCertificate {
+			refused.action = auditv1.Event_ACTION_SESSION_REFUSED
+		}
+		return caller, refused
 	}
 	caller.Grant = grant
 
@@ -251,7 +266,8 @@ func (g *Guard) admit(r *http.Request, requirement Requirement) (Caller, *refusa
 	decision := grant.Decide(requirement.permission)
 	g.metrics.decided(decision)
 	if !decision.Allowed() {
-		return caller, &refusal{http.StatusForbidden, CodeForbidden, "this caller does not hold " + requirement.permission.String()}
+		return caller, &refusal{http.StatusForbidden, CodeForbidden, "this caller does not hold " + requirement.permission.String(),
+			auditv1.Event_ACTION_PERMISSION_DENIED, ""}
 	}
 	return caller, nil
 }
@@ -260,28 +276,42 @@ func (g *Guard) tokenRefusal(err error) *refusal {
 	switch {
 	case errors.Is(err, authz.ErrExpired):
 		g.metrics.authenticated(CodeSessionExpired)
-		return &refusal{http.StatusUnauthorized, CodeSessionExpired, "the session has expired; open another"}
+		return &refusal{http.StatusUnauthorized, CodeSessionExpired, "the session has expired; open another", auditv1.Event_ACTION_SESSION_REFUSED, ""}
 	case errors.Is(err, ErrRevoked):
 		g.metrics.authenticated(CodeSessionRevoked)
-		return &refusal{http.StatusUnauthorized, CodeSessionRevoked, "the session was ended; open another"}
+		return &refusal{http.StatusUnauthorized, CodeSessionRevoked, "the session was ended; open another", auditv1.Event_ACTION_SESSION_REFUSED, ""}
 	case errors.Is(err, authz.ErrWrongCertificate):
 		g.metrics.authenticated(CodeWrongCertificate)
-		return &refusal{http.StatusUnauthorized, CodeWrongCertificate, "the token was issued to a different certificate"}
+		return &refusal{http.StatusUnauthorized, CodeWrongCertificate, "the token was issued to a different certificate", auditv1.Event_ACTION_SESSION_REFUSED, ""}
 	default:
 		g.metrics.authenticated(CodeInvalidToken)
-		return &refusal{http.StatusUnauthorized, CodeInvalidToken, "the token was not issued here"}
+		return &refusal{http.StatusUnauthorized, CodeInvalidToken, "the token was not issued here", auditv1.Event_ACTION_SESSION_REFUSED, ""}
 	}
 }
 
-func (g *Guard) refuse(w http.ResponseWriter, r *http.Request, route, subject string, why *refusal) {
+func (g *Guard) refuse(w http.ResponseWriter, r *http.Request, route string, caller Caller, requirement Requirement, why *refusal) {
 	g.logger.WarnContext(r.Context(), "control_request_refused",
 		slog.String("route", route),
-		slog.String("subject", subject),
+		slog.String("subject", caller.Subject),
 		slog.String("code", why.code),
 		slog.String("method", r.Method),
 		slog.String("path", r.URL.Path),
 		slog.Int("status", why.status),
 	)
+	if why.action != auditv1.Event_ACTION_UNSPECIFIED && caller.Subject != "" {
+		draft := audit.Draft{
+			Actor:    audit.Operator(caller.Subject, caller.Session.ID()),
+			Origin:   Origin(r),
+			At:       g.now(),
+			Action:   why.action,
+			Resource: controlv1.Resource_RESOURCE_SESSIONS,
+			Target:   why.presented,
+		}
+		if resource, named := resources[requirement.permission.Resource]; named && why.action == auditv1.Event_ACTION_PERMISSION_DENIED {
+			draft.Resource, draft.Target = resource, r.PathValue("id")
+		}
+		_ = g.trail.Refused(r.Context(), draft, why.code)
+	}
 	Refuse(w, why.status, why.code, why.detail)
 }
 

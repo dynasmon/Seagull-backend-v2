@@ -282,6 +282,7 @@ func rolloutListener(t *testing.T, h *harness, published publishedUpdates, rollo
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: published.held, Admissions: &stubAdmissions{}, Policies: newStubPolicies(published.held),
@@ -300,6 +301,7 @@ func rolloutListener(t *testing.T, h *harness, published publishedUpdates, rollo
 func (f *rolloutFleet) evaluator(t *testing.T) *control.RolloutEvaluator {
 	t.Helper()
 	evaluator, err := control.NewRolloutEvaluator(control.RolloutEvaluatorOptions{
+		Trail:    audited(t),
 		Rollouts: f.rollouts, Updates: f.published.store, UpdateRoot: f.published.anchor, Reports: f.reports,
 		Metrics: control.NewMetrics(metrics.New("control-api-rollout-evaluator")), Logger: slog.New(slog.DiscardHandler),
 		Every: time.Minute, Now: func() time.Time { return f.clock },

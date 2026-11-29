@@ -10,6 +10,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 const Component = "control-api"
@@ -196,4 +197,35 @@ func (t *Trail) write(ctx context.Context, draft audit.Draft, code string, outco
 
 func Origin(r *http.Request) audit.Origin {
 	return audit.Origin{Component: Component, Request: httpx.RequestID(r.Context()), Address: r.RemoteAddr}
+}
+
+func (s *Server) drafted(r *http.Request, caller Caller, at time.Time, action auditv1.Event_Action, resource controlv1.Resource, target, reason string) audit.Draft {
+	return audit.Draft{
+		Actor:    audit.Operator(caller.Subject, caller.Session.ID()),
+		Origin:   Origin(r),
+		At:       at,
+		Action:   action,
+		Resource: resource,
+		Target:   target,
+		Reason:   reason,
+	}
+}
+
+// A refusal names the tenant it was about only when the caller holds it, so no
+// caller makes a chain by naming a tenant: anything else goes on the platform's.
+func (s *Server) deny(w http.ResponseWriter, r *http.Request, caller Caller, draft audit.Draft, tenant string, status int, code, detail string) {
+	draft.Action = auditv1.Event_ACTION_PERMISSION_DENIED
+	if caller.Grant.Within(tenant) {
+		draft.Tenant = tenant
+	}
+	_ = s.trail.Refused(r.Context(), draft, code)
+	Refuse(w, status, code, detail)
+}
+
+// A revocation is never held back by the audit store: the session ends first,
+// and a record that cannot be written is logged and counted where it failed.
+func (s *Server) revoked(r *http.Request, draft audit.Draft, ended int) {
+	if ended > 0 {
+		_ = s.trail.Succeeded(r.Context(), draft)
+	}
 }

@@ -19,6 +19,7 @@ type ServerOptions struct {
 	Lister          *Lister
 	Capacity        *Capacity
 	Limiter         *ratelimit.Limiter
+	Trail           Trail
 	Metrics         *Metrics
 	Instrumentation *httpx.Instrumentation
 	Logger          *slog.Logger
@@ -68,6 +69,7 @@ func NewServer(options ServerOptions) (*httpx.Server, error) {
 			Lister:       options.Lister,
 			Capacity:     options.Capacity,
 			Limiter:      options.Limiter,
+			Trail:        options.Trail,
 			Metrics:      options.Metrics,
 			MaxBodyBytes: options.MaxBodyBytes,
 		})

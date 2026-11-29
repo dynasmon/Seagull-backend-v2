@@ -57,7 +57,7 @@ func TestACallerNamingNoTenantReachesNoRecordOnPostgresql(t *testing.T) {
 		}
 		if _, err := store.Move(ctx, raised.GetAlertId(), nobody, alert.Move{
 			To: alert.Acknowledged, Actor: "nobody", At: at,
-		}); !errors.Is(err, alert.ErrUnknownAlert) {
+		}, drafted(auditv1.Event_ACTION_ALERT_MOVED)); !errors.Is(err, alert.ErrUnknownAlert) {
 			t.Errorf("%s moved an alert: %v", name, err)
 		}
 		if page, err := store.Page(ctx, &alertv1.Query{}, nobody); err != nil || len(page.GetAlerts()) != 0 {

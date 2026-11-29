@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/alert"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
 	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
@@ -30,6 +31,7 @@ type stubAlerts struct {
 	made      map[string][]*alertv1.Occurrence
 	unreached error
 	scoped    [][]string
+	drafts    []audit.Draft
 }
 
 func newStubAlerts() *stubAlerts {
@@ -91,7 +93,7 @@ func (s *stubAlerts) Occurrences(ctx context.Context, id string, tenants []strin
 	return &alertv1.Occurrences{AlertId: id, Occurrences: s.made[id]}, nil
 }
 
-func (s *stubAlerts) Move(ctx context.Context, id string, tenants []string, asked alert.Move) (*alertv1.Alert, error) {
+func (s *stubAlerts) Move(ctx context.Context, id string, tenants []string, asked alert.Move, draft audit.Draft) (*alertv1.Alert, error) {
 	current, err := s.Alert(ctx, id, tenants)
 	if err != nil {
 		return nil, err
@@ -100,6 +102,7 @@ func (s *stubAlerts) Move(ctx context.Context, id string, tenants []string, aske
 	if err != nil {
 		return nil, err
 	}
+	s.drafts = append(s.drafts, draft)
 	s.held[id] = moved
 	s.trail[id] = append(s.trail[id], line)
 	return moved, nil

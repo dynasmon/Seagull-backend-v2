@@ -6,8 +6,11 @@ import (
 	"net/http"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/alert"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 const (
@@ -27,7 +30,7 @@ type Alerts interface {
 	Alert(ctx context.Context, id string, tenants []string) (*alertv1.Alert, error)
 	History(ctx context.Context, id string, tenants []string) (*alertv1.History, error)
 	Occurrences(ctx context.Context, id string, tenants []string) (*alertv1.Occurrences, error)
-	Move(ctx context.Context, id string, tenants []string, asked alert.Move) (*alertv1.Alert, error)
+	Move(ctx context.Context, id string, tenants []string, asked alert.Move, draft audit.Draft) (*alertv1.Alert, error)
 }
 
 func (s *Server) searchAlerts() http.Handler {
@@ -158,28 +161,30 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request, asked alert.Move) 
 		return
 	}
 
+	asked.Actor = caller.Subject
+	asked.At = s.now()
+	draft := s.drafted(r, caller, asked.At, auditv1.Event_ACTION_ALERT_MOVED, controlv1.Resource_RESOURCE_ALERTS, id, asked.Note)
 	if holder := held.GetAssignee(); holder != "" && holder != caller.Subject {
 		decision := caller.Grant.DecideWithin(authz.Permission{Resource: authz.Alerts, Action: authz.Delete}, held.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeHeldByAnother,
+			s.deny(w, r, caller, draft, held.GetTenantId(), http.StatusForbidden, CodeHeldByAnother,
 				"this alert is held by "+holder+" and acting on it needs "+decision.Permission.String())
 			return
 		}
 	}
 
-	asked.Actor = caller.Subject
-	asked.At = s.now()
 	if asked.Expected == 0 {
 		asked.Expected = held.GetRevision()
 	}
 
-	moved, err := s.alerts.Move(r.Context(), id, tenants, asked)
+	moved, err := s.alerts.Move(r.Context(), id, tenants, asked, draft)
 	if err != nil {
 		s.metrics.alertMoved("refused")
 		s.refuseAlert(w, err)
 		return
 	}
+	s.trail.Recorded(draft.Action, 1)
 	s.metrics.alertMoved(state(moved))
 	respond(w, http.StatusOK, moved)
 }

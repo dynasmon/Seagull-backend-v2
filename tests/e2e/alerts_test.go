@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/alert"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
@@ -97,7 +98,7 @@ func (r *raisedAlerts) Occurrences(_ context.Context, id string, tenants []strin
 	return &alertv1.Occurrences{AlertId: id, Occurrences: r.made[id]}, nil
 }
 
-func (r *raisedAlerts) Move(_ context.Context, id string, tenants []string, asked alert.Move) (*alertv1.Alert, error) {
+func (r *raisedAlerts) Move(_ context.Context, id string, tenants []string, asked alert.Move, _ audit.Draft) (*alertv1.Alert, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 

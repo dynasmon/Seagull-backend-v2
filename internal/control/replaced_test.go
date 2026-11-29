@@ -38,6 +38,7 @@ func unsigning(t *testing.T, held *stubAgents, exported *metrics.Registry) http.
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: newStubPolicies(held), Authority: signing, TrustBundle: bundle,
 		CertificateLife: 30 * time.Minute,
 		Metrics:         control.NewMetrics(exported),

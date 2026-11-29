@@ -154,6 +154,7 @@ func listing(t *testing.T, dataset hunt.Dataset, source *shelf) *hunt.Handler {
 		Grants:       keepers(t),
 		Lister:       lister(t, source),
 		Capacity:     capacity(t, 8),
+		Trail:        &heard{},
 		Metrics:      hunt.NewMetrics(metrics.New("listing")),
 		MaxBodyBytes: 4 << 10,
 	})
@@ -425,7 +426,7 @@ func TestAListerNeedsBothStoresACompilerAndMetrics(t *testing.T) {
 		}
 	}
 	if _, err := hunt.NewHandler(hunt.Assets, hunt.HandlerOptions{Grants: keepers(t), Hunter: hunter(t, &store{}),
-		Capacity: capacity(t, 1), Metrics: hunt.NewMetrics(metrics.New("d")), MaxBodyBytes: 1024}); err == nil {
+		Capacity: capacity(t, 1), Metrics: hunt.NewMetrics(metrics.New("d")), MaxBodyBytes: 1024, Trail: &heard{}}); err == nil {
 		t.Error("a listing handler was built with no lister")
 	}
 }

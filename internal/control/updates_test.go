@@ -259,6 +259,7 @@ func updateListener(t *testing.T, h *harness, held *stubAgents, store *stubUpdat
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	options := control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: held, Admissions: &stubAdmissions{}, Policies: newStubPolicies(held), UpdateRoot: anchor,
@@ -281,6 +282,7 @@ func updateFacing(t *testing.T, held *stubAgents, store *stubUpdates, anchor fun
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: newStubPolicies(held), Updates: store, UpdateRoot: anchor, UpdateLimiter: limiter,
 		Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		Metrics:         control.NewMetrics(metrics.New("control-api-agent-updates")),

@@ -78,6 +78,7 @@ func listenerRegistering(
 	postures, _ := seen.(control.Postures)
 	found, _ := seen.(control.Findings)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail:           h.trail,
 		Guard:           h.guard,
 		Sessions:        h.sessions,
 		Registry:        h.registry,

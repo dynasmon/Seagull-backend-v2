@@ -130,6 +130,7 @@ type GuardOptions struct {
 	Sessions *Sessions
 	Registry *Registry
 	Limiter  *ratelimit.Limiter
+	Trail    *Trail
 	Metrics  *Metrics
 	Logger   *slog.Logger
 	Now      func() time.Time
@@ -139,6 +140,7 @@ type Guard struct {
 	sessions *Sessions
 	registry *Registry
 	limiter  *ratelimit.Limiter
+	trail    *Trail
 	metrics  *Metrics
 	logger   *slog.Logger
 	now      func() time.Time
@@ -162,6 +164,7 @@ func NewGuard(options GuardOptions) (*Guard, error) {
 		sessions: options.Sessions,
 		registry: options.Registry,
 		limiter:  options.Limiter,
+		trail:    options.Trail,
 		metrics:  options.Metrics,
 		logger:   options.Logger,
 		now:      options.Now,

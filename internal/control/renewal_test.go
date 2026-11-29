@@ -24,6 +24,7 @@ func renewals(t *testing.T, held *stubAgents, limiter *ratelimit.Limiter) http.H
 
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:           audited(t),
 		Agents:          held,
 		Policies:        newStubPolicies(held),
 		Authority:       signing,
@@ -216,6 +217,7 @@ func TestARenewalTellsTheDataPlaneAtOnceWhichCertificateItReplaced(t *testing.T)
 	told := &stubAdmissions{}
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Admissions: told, Policies: newStubPolicies(held), Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		Metrics: control.NewMetrics(metrics.New("control-api-renewal-told")), Logger: slog.New(slog.DiscardHandler),
 		Instrumentation: httpx.NewInstrumentation(metrics.New("control-api-renewal-told-routes")),

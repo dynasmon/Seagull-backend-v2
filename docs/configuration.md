@@ -799,7 +799,7 @@ logged as `alert_key_part_unspoken`, and every one is counted in
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_ALERT_STORE_ADDRESS` | required | PostgreSQL address, `postgres:5432` |
-| `SEAGULL_ALERT_STORE_DATABASE` | `seagull` | the database holding alerts, incidents and agents with their trails |
+| `SEAGULL_ALERT_STORE_DATABASE` | `seagull` | the database holding alerts, incidents and agents with their trails, and the audit outbox |
 | `SEAGULL_ALERT_STORE_USER` | `seagull` | |
 | `SEAGULL_ALERT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
 | `SEAGULL_ALERT_STORE_SSLMODE` | `verify-full` | certificate and hostname verification; development Compose explicitly sets `disable` |
@@ -834,8 +834,8 @@ detection away from somebody's triage.
 | `SEAGULL_CONTROL_API_START_TIMEOUT` | `30s` | how long it will spend reading the ruleset log, and then publishing the rules it starts from, before it gives up |
 | `SEAGULL_CONTROL_API_RULESET_RECORDS` | `256` | ruleset records read per fetch |
 | `SEAGULL_DETECTION_RULES` | `/etc/seagull/rules` | the rule tree the engine starts on, published as the installation's first ruleset; it does not start without one |
-| `SEAGULL_CONTROL_API_ANNOUNCE_INTERVAL` | `5s` | how often it republishes agent decisions and findings the backbone has not taken |
-| `SEAGULL_CONTROL_API_ANNOUNCE_BATCH` | `100` | outstanding decisions carried per sweep, and outstanding findings |
+| `SEAGULL_CONTROL_API_ANNOUNCE_INTERVAL` | `5s` | how often it republishes agent decisions, findings and audit records the backbone has not taken, and records what the ruleset log holds |
+| `SEAGULL_CONTROL_API_ANNOUNCE_BATCH` | `100` | outstanding decisions carried per sweep, outstanding findings, and audit records |
 | `SEAGULL_CONTROL_API_LIVENESS_HORIZON` | `720h` | how far back it looks for when an agent was last heard from |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_ADDRESS` | required | ClickHouse address, read only, for those questions |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_DATABASE` | `seagull` | |
@@ -928,6 +928,17 @@ fields existed, which are not counted as outstanding:
 seagull_control_agent_certificates_total{standing="tolerated|replaced"}
 ```
 
+Every decision it makes is recorded in the audit trail where it is made, and the
+records leave through the outbox, see [the audit trail](#the-audit-trail); the
+records it wrote, by action and whether the outbox took them, the ones carried to
+`security.audit`, and the ones waiting:
+
+```text
+seagull_control_audit_records_total{action,outcome="recorded|unwritten"}
+seagull_control_audit_announced_total{outcome="published|refused|unrecorded"}
+seagull_control_audit_outstanding
+```
+
 It holds the agent policies operators publish and never signs one: the signers
 setting names the public keys a publication must verify under, and an agent asks
 for the newest revision of its tenant that names it on the listener it renews
@@ -960,12 +971,29 @@ check is held to the contract before the policy is accepted; see
 | `SEAGULL_QUERY_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_QUERY_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_QUERY_STORE_TLS_SERVER_NAME` | unset | name the store certificate must carry; the dialled host when unset |
+| `SEAGULL_QUERY_API_START_TIMEOUT` | `30s` | how long it waits for the backbone to describe the audit topic before it refuses to start |
+
+and the backbone's own settings (`SEAGULL_BACKBONE_*`, above), as `query-api` on
+its principal: the audit topic is the one topic it writes.
 
 There is no plaintext mode and no mode without a caller authority: the scope a
 query is answered within comes from the caller's certificate, so without one
 there is nobody to be authorised as. The write timeout has to outlast the read
 budget or a query is cut off after the store has already paid for it, and the
 process refuses to start when it does not.
+
+Every question it answers is recorded on `security.audit` before the answer
+leaves: one event on the chain of each tenant the question was asked within, with
+the dataset and the window (a listing's is the instant it was asked) and never
+the values it was asked with or what it found. An answer whose record the backbone
+did not acknowledge is not given: the caller is answered
+`503 question_not_recorded` with `Retry-After`. A caller the policy refuses is
+recorded as refused, on the platform's chain, and refused whether or not the
+record could be written:
+
+```text
+seagull_hunt_audit_records_total{outcome="published|refused"}
+```
 
 ## The acknowledgement contract
 
@@ -1102,6 +1130,7 @@ groups whose positions it waits on; nothing administrative, and nothing else.
 | `finding-writer` | findings quarantine | findings | | |
 | `vulnerability-matcher` | findings | inventory, advisories | | `inventory-projector`, `advisory-writer`, `finding-writer` |
 | `audit-writer` | audit quarantine | audit | | |
+| `query-api` | audit | | | |
 
 `backbone-migrator` makes them. On a backbone that authenticates it reads
 `SEAGULL_BACKBONE_PRINCIPALS_DIR`, a directory holding one file named after each
@@ -1495,6 +1524,35 @@ openssl pkey -in signing-key.pem -pubout -out public-key.pem
 `audit_entries` is, ordered by chain and sequence with no partition and no TTL:
 two checkpoints at one sequence are both kept, and a checkpoint leaves only with
 the chain it seals.
+
+**Every decision is recorded where it is decided.** A component audited by the
+trail never writes the store that keeps it; it writes the event, and
+`audit-writer` chains it:
+
+| Recorded | Where | When the record cannot be written |
+|---|---|---|
+| an agent registered, bound, moved, renewed; an alert or an incident moved; a disposition recorded or withdrawn; an agent policy, an update root, catalog or package published; a release assigned; a rollout started, changed, or moved by the platform | `control-api`, in the PostgreSQL transaction of the change, to `audit_outbox` | the change does not happen |
+| a ruleset published or activated | derived from `security.rulesets` by `control-api`, once each (`audit_derived`) | recorded at the next pass; nothing the log holds is missed |
+| a session opened | `control-api`, before its token is handed out | the session is not opened, `503 session_unrecorded` |
+| a session ended by its holder or an administrator | `control-api`, after it ended | the session stays ended; the failure is logged and counted |
+| a session refused or a permission denied to a known caller | `control-api` and `query-api`, after the rate limiter admitted the request | the refusal stands; logged and counted |
+| the access policy a process is pinned to, by its digest | `control-api` at start | the process does not start |
+| a question of the read plane | `query-api`, to the topic, before its answer leaves | the question is not answered |
+
+`audit_outbox` keeps a record from the transaction that wrote it until the
+backbone holds it; the announcer carries the records oldest first, removes
+exactly the ones the backbone acknowledged, and is woken by every record written.
+A record carried twice, by a crash before its row left or by two replicas
+carrying the same rows, keeps its identifier and is chained once. A ruleset lives
+on its log and not in a transaction, so the log is the outbox of its own records:
+every publication and activation the log holds is recorded once under an
+identifier derived from it, whichever process reads it, so a crash after the log
+took a ruleset, a publish the producer reported failed and the broker kept, and a
+neighbouring replica's publication are recorded too, with the session and address
+of the request only when this process served it. A refusal names the tenant it
+was about only when the caller holds that tenant, so a caller cannot make a chain
+by naming one. What is refused faster than a caller's share, and what is refused
+before a certificate is read, is counted and not recorded.
 
 ## Vulnerability dispositions
 

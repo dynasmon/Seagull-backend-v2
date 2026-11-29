@@ -170,6 +170,7 @@ func policyListener(t *testing.T, h *harness, held *stubAgents, published *stubP
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: held, Admissions: &stubAdmissions{}, Policies: published, PolicySigners: signers,
@@ -188,6 +189,7 @@ func agentFacing(t *testing.T, held *stubAgents, published *stubPolicies, limite
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: published, PolicyLimiter: limiter,
 		Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		Metrics:         control.NewMetrics(metrics.New("control-api-agent-policies")),

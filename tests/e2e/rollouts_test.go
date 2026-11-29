@@ -14,6 +14,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
@@ -41,7 +42,7 @@ func newStartedRollouts(agents *registeredAgents, updates *publishedUpdates) *st
 	return &startedRollouts{agents: agents, updates: updates, held: map[string]*startedRollout{}}
 }
 
-func (r *startedRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout) (*updatev1.RolloutRecord, error) {
+func (r *startedRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	rollout := accepted.Rollout()
 	if !r.updates.names(rollout.GetVersion()) {
 		return nil, fmt.Errorf("%w: %s", agentupdate.ErrUncataloged, rollout.GetVersion())
@@ -67,7 +68,7 @@ func (r *startedRollouts) Start(_ context.Context, accepted agentupdate.Accepted
 	return accepted.Record, nil
 }
 
-func (r *startedRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange) (*updatev1.RolloutRecord, error) {
+func (r *startedRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	held, known := r.held[accepted.RolloutID]
@@ -151,7 +152,7 @@ func (r *startedRollouts) Reach(_ context.Context, held agentupdate.Held) (agent
 	return reach, nil
 }
 
-func (r *startedRollouts) Settle(_ context.Context, settled agentupdate.Settled) (bool, error) {
+func (r *startedRollouts) Settle(_ context.Context, settled agentupdate.Settled, _ audit.Draft) (bool, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	held := r.held[settled.Record.GetRolloutId()]

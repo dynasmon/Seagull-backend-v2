@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -51,7 +52,7 @@ func (s *Store) AgentRollouts() *AgentRollouts { return &AgentRollouts{store: s}
 // a rollout and an assignment racing are ordered; with the newest catalog and
 // every agent it names read inside the same transaction. The rollout in force
 // is superseded by the one that takes over from it.
-func (r *AgentRollouts) Start(ctx context.Context, accepted agentupdate.AcceptedRollout) (*updatev1.RolloutRecord, error) {
+func (r *AgentRollouts) Start(ctx context.Context, accepted agentupdate.AcceptedRollout, draft audit.Draft) (*updatev1.RolloutRecord, error) {
 	record, rollout := accepted.Record, accepted.Rollout()
 	tenant := rollout.GetTenantId()
 	transaction, err := r.store.pool.Begin(ctx)
@@ -118,6 +119,11 @@ func (r *AgentRollouts) Start(ctx context.Context, accepted agentupdate.Accepted
 			return nil, fmt.Errorf("record the agents rollout %s names: %w", record.GetRolloutId(), err)
 		}
 	}
+	draft.Target, draft.Tenant = record.GetRolloutId(), tenant
+	draft.Change = audit.Change{After: rolloutStanding(record)}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit rollout %s: %w", record.GetRolloutId(), err)
 	}
@@ -141,7 +147,7 @@ func encodedRollout(rollout *updatev1.Rollout) ([]byte, []byte, error) {
 
 // Under the tenant's assignment lock, so an operator's change and a rollout
 // taking over from this one are ordered.
-func (r *AgentRollouts) Change(ctx context.Context, accepted agentupdate.AcceptedChange) (*updatev1.RolloutRecord, error) {
+func (r *AgentRollouts) Change(ctx context.Context, accepted agentupdate.AcceptedChange, draft audit.Draft) (*updatev1.RolloutRecord, error) {
 	transaction, err := r.store.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin changing rollout %s: %w", accepted.RolloutID, err)
@@ -185,6 +191,11 @@ func (r *AgentRollouts) Change(ctx context.Context, accepted agentupdate.Accepte
 			accepted.RolloutID); err != nil {
 			return nil, fmt.Errorf("take the failures of rollout %s as known: %w", accepted.RolloutID, err)
 		}
+	}
+	draft.Target, draft.Tenant = accepted.RolloutID, accepted.TenantID
+	draft.Change = audit.Change{Before: rolloutStanding(held.Record), After: rolloutStanding(changed)}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the change of rollout %s: %w", accepted.RolloutID, err)
@@ -329,7 +340,7 @@ func (r *AgentRollouts) Reach(ctx context.Context, held agentupdate.Held) (agent
 // A reading written only while the rollout still stands where it was read, so
 // a change an operator made meanwhile is never undone by it. Whether it was
 // written is the answer.
-func (r *AgentRollouts) Settle(ctx context.Context, settled agentupdate.Settled) (bool, error) {
+func (r *AgentRollouts) Settle(ctx context.Context, settled agentupdate.Settled, draft audit.Draft) (bool, error) {
 	record := settled.Record
 	progress, err := proto.MarshalOptions{Deterministic: true}.Marshal(record.GetProgress())
 	if err != nil {
@@ -368,10 +379,21 @@ func (r *AgentRollouts) Settle(ctx context.Context, settled agentupdate.Settled)
 			return false, fmt.Errorf("record the failures rollout %s read: %w", record.GetRolloutId(), err)
 		}
 	}
+	if settled.Moved {
+		draft.Target, draft.Tenant = record.GetRolloutId(), settled.Held.Record.GetRollout().GetTenantId()
+		draft.Change = audit.Change{Before: rolloutStanding(settled.Held.Record), After: rolloutStanding(record)}
+		if err := recordAudit(ctx, transaction, draft); err != nil {
+			return false, err
+		}
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit the settling of rollout %s: %w", record.GetRolloutId(), err)
 	}
 	return true, nil
+}
+
+func rolloutStanding(record *updatev1.RolloutRecord) string {
+	return agentupdate.StateName(record.GetState()) + ", wave " + strconv.FormatUint(uint64(record.GetWave()), 10)
 }
 
 // The newest catalog, as it is served, or nothing while none was published.

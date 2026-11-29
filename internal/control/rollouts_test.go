@@ -51,7 +51,7 @@ func newStubRollouts(agents *stubAgents, updates *stubUpdates) *stubRollouts {
 	return &stubRollouts{agents: agents, updates: updates, held: map[string]*storedRollout{}}
 }
 
-func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout) (*updatev1.RolloutRecord, error) {
+func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rollout := accepted.Rollout()
@@ -77,7 +77,7 @@ func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRol
 	return accepted.Record, nil
 }
 
-func (s *stubRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange) (*updatev1.RolloutRecord, error) {
+func (s *stubRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, known := s.held[accepted.RolloutID]
@@ -161,7 +161,7 @@ func (s *stubRollouts) Reach(_ context.Context, held agentupdate.Held) (agentupd
 	return reach, nil
 }
 
-func (s *stubRollouts) Settle(_ context.Context, settled agentupdate.Settled) (bool, error) {
+func (s *stubRollouts) Settle(_ context.Context, settled agentupdate.Settled, _ audit.Draft) (bool, error) {
 	if s.settling != nil {
 		s.settling()
 	}

@@ -13,8 +13,11 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -42,13 +45,13 @@ const (
 // went. What a rollout asks of one agent is read with the release it is asked
 // to run, through AgentUpdates.
 type AgentRollouts interface {
-	Start(ctx context.Context, accepted agentupdate.AcceptedRollout) (*updatev1.RolloutRecord, error)
-	Change(ctx context.Context, accepted agentupdate.AcceptedChange) (*updatev1.RolloutRecord, error)
+	Start(ctx context.Context, accepted agentupdate.AcceptedRollout, draft audit.Draft) (*updatev1.RolloutRecord, error)
+	Change(ctx context.Context, accepted agentupdate.AcceptedChange, draft audit.Draft) (*updatev1.RolloutRecord, error)
 	Page(ctx context.Context, asked *updatev1.RolloutQuery, tenants []string) (*updatev1.RolloutPage, error)
 	Rollout(ctx context.Context, tenant, rolloutID string, tenants []string) (*updatev1.RolloutRecord, error)
 	InForce(ctx context.Context) ([]agentupdate.Held, error)
 	Reach(ctx context.Context, held agentupdate.Held) (agentupdate.Reach, error)
-	Settle(ctx context.Context, settled agentupdate.Settled) (bool, error)
+	Settle(ctx context.Context, settled agentupdate.Settled, draft audit.Draft) (bool, error)
 	Catalog(ctx context.Context) ([]byte, error)
 }
 
@@ -63,26 +66,29 @@ func (s *Server) startRollout() http.Handler {
 		if !readWithin(w, r, &asked, MaxRolloutBodyBytes) {
 			return
 		}
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_ROLLOUT_CHANGED, controlv1.Resource_RESOURCE_AGENTS, "", asked.GetNote())
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Agents, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"rolling a release out to agents of "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
 		if !s.updatesConfigured(w, "rollout") || !s.rolloutsConfigured(w) {
 			return
 		}
-		accepted, err := agentupdate.AcceptRollout(&asked, caller.Subject, s.now())
+		accepted, err := agentupdate.AcceptRollout(&asked, caller.Subject, at)
 		if err == nil {
-			_, err = s.rollouts.Start(r.Context(), accepted)
+			_, err = s.rollouts.Start(r.Context(), accepted, draft)
 		}
 		if err != nil {
 			s.metrics.updatePublished("rollout", "refused")
 			s.refuseRollout(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		record := accepted.Record
 		s.metrics.updatePublished("rollout", "published")
 		s.logger.Info("agent_rollout_started",
@@ -109,27 +115,30 @@ func (s *Server) changeRollout() http.Handler {
 		if !readWithin(w, r, &asked, MaxBodyBytes) {
 			return
 		}
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_ROLLOUT_CHANGED, controlv1.Resource_RESOURCE_AGENTS, asked.GetRolloutId(), asked.GetNote())
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Agents, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"changing a rollout of "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
 		if !s.rolloutsConfigured(w) {
 			return
 		}
-		accepted, err := agentupdate.AcceptChange(&asked, caller.Subject, s.now())
+		accepted, err := agentupdate.AcceptChange(&asked, caller.Subject, at)
 		var changed *updatev1.RolloutRecord
 		if err == nil {
-			changed, err = s.rollouts.Change(r.Context(), accepted)
+			changed, err = s.rollouts.Change(r.Context(), accepted, draft)
 		}
 		if err != nil {
 			s.metrics.updatePublished("rollout_change", "refused")
 			s.refuseRollout(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		s.metrics.updatePublished("rollout_change", "published")
 		s.logger.Info("agent_rollout_changed",
 			slog.String("rollout_id", changed.GetRolloutId()),
@@ -257,6 +266,8 @@ func NewRolloutEvaluator(options RolloutEvaluatorOptions) (*RolloutEvaluator, er
 		return nil, errors.New("a rollout evaluator needs the update metadata the platform holds and the root it trusts")
 	case options.Reports == nil:
 		return nil, errors.New("a rollout evaluator needs the status agents report")
+	case options.Trail == nil:
+		return nil, errors.New("a rollout evaluator records the waves it opens and pauses and needs an audit trail")
 	case options.Metrics == nil:
 		return nil, errors.New("a rollout evaluator needs metrics")
 	case options.Logger == nil:
@@ -397,7 +408,15 @@ func (e *RolloutEvaluator) read(ctx context.Context, held agentupdate.Held, cata
 	case agentupdate.Open:
 		next = agentupdate.Opened(next, reason, now)
 	}
-	written, err := e.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: next, Moved: step != agentupdate.Hold, Failing: tally.Failing})
+	moved := step != agentupdate.Hold
+	written, err := e.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: next, Moved: moved, Failing: tally.Failing}, audit.Draft{
+		Actor:    audit.Platform(Component),
+		Origin:   audit.Origin{Component: Component},
+		At:       now,
+		Action:   auditv1.Event_ACTION_ROLLOUT_CHANGED,
+		Resource: controlv1.Resource_RESOURCE_AGENTS,
+		Reason:   next.GetReason(),
+	})
 	switch {
 	case err != nil:
 		e.unread(record, err)
@@ -405,6 +424,9 @@ func (e *RolloutEvaluator) read(ctx context.Context, held agentupdate.Held, cata
 	case !written:
 		e.metrics.rolloutRead("overtaken")
 		return
+	}
+	if moved {
+		e.trail.Recorded(auditv1.Event_ACTION_ROLLOUT_CHANGED, 1)
 	}
 	e.metrics.rolloutRead("read")
 

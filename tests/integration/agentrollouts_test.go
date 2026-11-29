@@ -44,14 +44,14 @@ func newRolloutEstate(t *testing.T, ctx context.Context) rolloutEstate {
 	}
 	slices.Sort(estate.agents)
 	for _, given := range []agentupdate.AcceptedPackage{estate.current, estate.target} {
-		if _, err := estate.updates.PublishPackage(ctx, given); err != nil {
+		if _, err := estate.updates.PublishPackage(ctx, given, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil {
 			t.Fatalf("give a package: %v", err)
 		}
 	}
 	authority := newUpdateAuthority(t)
 	version := newestCatalogVersion(t, ctx, estate.updates, estate.agents[0]) + 1
 	if _, err := estate.updates.PublishCatalog(ctx, authority.catalog(t, authority.anchor(t, 1), version,
-		releaseFor("v0.2.0", estate.current), releaseFor("v0.3.0", estate.target))); err != nil {
+		releaseFor("v0.2.0", estate.current), releaseFor("v0.3.0", estate.target)), drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil {
 		t.Fatalf("record catalog %d: %v", version, err)
 	}
 	return estate
@@ -63,7 +63,7 @@ func (e rolloutEstate) start(t *testing.T, ctx context.Context, rollout *updatev
 	if err != nil {
 		t.Fatalf("accept the rollout: %v", err)
 	}
-	record, err := e.rollouts.Start(ctx, accepted)
+	record, err := e.rollouts.Start(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED))
 	if err != nil {
 		t.Fatalf("start the rollout: %v", err)
 	}
@@ -76,7 +76,7 @@ func (e rolloutEstate) change(t *testing.T, ctx context.Context, id string, acti
 	if err != nil {
 		t.Fatalf("accept the change: %v", err)
 	}
-	changed, err := e.rollouts.Change(ctx, accepted)
+	changed, err := e.rollouts.Change(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED))
 	if err != nil {
 		t.Fatalf("%s: %v", action, err)
 	}
@@ -157,7 +157,7 @@ func TestARolloutTakesOverFromTheOneInForceInItsTenantOnPostgresql(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := estate.rollouts.Start(ctx, accepted); !errors.Is(err, want) {
+		if _, err := estate.rollouts.Start(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); !errors.Is(err, want) {
 			t.Errorf("a rollout was started with %v, and %v was expected", err, want)
 		}
 	}
@@ -175,7 +175,7 @@ func TestRolloutsStartedAtOnceInOneTenantLeaveOneInForceOnPostgresql(t *testing.
 			t.Fatal(err)
 		}
 		wins.Go(func() {
-			if _, err := estate.rollouts.Start(ctx, accepted); err != nil {
+			if _, err := estate.rollouts.Start(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); err != nil {
 				t.Errorf("start a rollout: %v", err)
 			}
 		})
@@ -226,7 +226,7 @@ func TestAnAgentIsAskedToRunWhatTheOpenWavesOfItsTenantsRolloutReachOnPostgresql
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := estate.updates.Assign(ctx, accepted); err != nil {
+	if _, err := estate.updates.Assign(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); err != nil {
 		t.Fatalf("assign v0.2.0: %v", err)
 	}
 	if got := estate.asked(t, ctx); !slices.Equal(got, []string{"v0.3.0", "v0.2.0", "v0.3.0"}) {
@@ -261,7 +261,7 @@ func TestAReadingIsWrittenOnlyWhileTheRolloutStandsWhereItWasReadOnPostgresql(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := estate.updates.Assign(ctx, pinned); err != nil {
+	if _, err := estate.updates.Assign(ctx, pinned, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); err != nil {
 		t.Fatalf("assign v0.2.0: %v", err)
 	}
 	if _, err := estate.store.Agents().Move(ctx, estate.agents[1], []string{estate.tenant}, agent.Move{
@@ -282,7 +282,7 @@ func TestAReadingIsWrittenOnlyWhileTheRolloutStandsWhereItWasReadOnPostgresql(t 
 	read := copied(held.Record)
 	read.Progress = &updatev1.RolloutProgress{Agents: 2, Reached: 1, Failed: 1}
 	paused := agentupdate.Paused(read, "1 of the agents reached failed v0.3.0", time.Now())
-	written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: paused, Moved: true, Failing: []string{estate.agents[0]}})
+	written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: paused, Moved: true, Failing: []string{estate.agents[0]}}, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED))
 	if err != nil || !written {
 		t.Fatalf("the first reading was not written: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestAReadingIsWrittenOnlyWhileTheRolloutStandsWhereItWasReadOnPostgresql(t 
 		after.Record.GetProgress().GetFailed() != 1 {
 		t.Fatalf("after the reading that paused it the rollout is held as %+v", after)
 	}
-	if written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: read}); err != nil || written {
+	if written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: held, Record: read}, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); err != nil || written {
 		t.Fatalf("a reading taken before the pause was written over it: %v", err)
 	}
 
@@ -306,7 +306,7 @@ func TestAReadingIsWrittenOnlyWhileTheRolloutStandsWhereItWasReadOnPostgresql(t 
 
 	opened := agentupdate.Opened(resumed.Record, "the canary runs it", time.Now())
 	estate.change(t, ctx, started.GetRolloutId(), updatev1.RolloutChange_ACTION_PAUSE)
-	if written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: resumed, Record: opened, Moved: true}); err != nil || written {
+	if written, err := estate.rollouts.Settle(ctx, agentupdate.Settled{Held: resumed, Record: opened, Moved: true}, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED)); err != nil || written {
 		t.Fatalf("a reading taken before the operator paused the rollout was written: %v", err)
 	}
 	if again := heldRollout(t, ctx, estate.rollouts, started.GetRolloutId()); again.Record.GetState() != updatev1.RolloutRecord_STATE_PAUSED || again.Record.GetWave() != 0 {

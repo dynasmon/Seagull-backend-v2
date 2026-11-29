@@ -66,7 +66,7 @@ func (s *stubUpdates) Roots(_ context.Context, after uint64) ([][]byte, error) {
 	return served, s.unreached
 }
 
-func (s *stubUpdates) PublishRoot(_ context.Context, accepted agentupdate.AcceptedRoot) (*updatev1.PublishedRoot, error) {
+func (s *stubUpdates) PublishRoot(_ context.Context, accepted agentupdate.AcceptedRoot, _ audit.Draft) (*updatev1.PublishedRoot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, before := range s.roots {
@@ -78,14 +78,14 @@ func (s *stubUpdates) PublishRoot(_ context.Context, accepted agentupdate.Accept
 	return accepted.Record, nil
 }
 
-func (s *stubUpdates) PublishPackage(_ context.Context, accepted agentupdate.AcceptedPackage) (*updatev1.PublishedPackage, error) {
+func (s *stubUpdates) PublishPackage(_ context.Context, accepted agentupdate.AcceptedPackage, _ audit.Draft) (*updatev1.PublishedPackage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.packages[hex.EncodeToString(accepted.Record.GetSha256())] = accepted.Content
 	return accepted.Record, nil
 }
 
-func (s *stubUpdates) PublishCatalog(_ context.Context, accepted agentupdate.AcceptedCatalog) (*updatev1.PublishedCatalog, error) {
+func (s *stubUpdates) PublishCatalog(_ context.Context, accepted agentupdate.AcceptedCatalog, _ audit.Draft) (*updatev1.PublishedCatalog, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, before := range s.catalogs {
@@ -109,7 +109,7 @@ func (s *stubUpdates) newest() *agentupdate.Catalog {
 	return s.catalogs[len(s.catalogs)-1].Catalog
 }
 
-func (s *stubUpdates) Assign(_ context.Context, accepted agentupdate.AcceptedAssignment) (*updatev1.Assigned, error) {
+func (s *stubUpdates) Assign(_ context.Context, accepted agentupdate.AcceptedAssignment, _ audit.Draft) (*updatev1.Assigned, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if accepted.Version != "" && (s.newest() == nil || !s.newest().Names(accepted.Version)) {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -85,7 +87,7 @@ func (u *AgentUpdates) Roots(ctx context.Context, after uint64) ([][]byte, error
 
 // Under the chain's lock, so two roots racing are ordered: the second is
 // compared with the version the first recorded.
-func (u *AgentUpdates) PublishRoot(ctx context.Context, accepted agentupdate.AcceptedRoot) (*updatev1.PublishedRoot, error) {
+func (u *AgentUpdates) PublishRoot(ctx context.Context, accepted agentupdate.AcceptedRoot, draft audit.Draft) (*updatev1.PublishedRoot, error) {
 	record := accepted.Record
 	transaction, err := u.store.pool.Begin(ctx)
 	if err != nil {
@@ -113,6 +115,11 @@ func (u *AgentUpdates) PublishRoot(ctx context.Context, accepted agentupdate.Acc
 		}
 		return nil, fmt.Errorf("record root %d: %w", record.GetVersion(), err)
 	}
+	draft.Target = "root/" + strconv.FormatUint(record.GetVersion(), 10)
+	draft.Change = audit.Change{After: record.GetDigestSha256()}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit root %d: %w", record.GetVersion(), err)
 	}
@@ -121,18 +128,36 @@ func (u *AgentUpdates) PublishRoot(ctx context.Context, accepted agentupdate.Acc
 
 // A package given twice is kept once, and answered with what was recorded the
 // first time it was given.
-func (u *AgentUpdates) PublishPackage(ctx context.Context, accepted agentupdate.AcceptedPackage) (*updatev1.PublishedPackage, error) {
+func (u *AgentUpdates) PublishPackage(ctx context.Context, accepted agentupdate.AcceptedPackage, draft audit.Draft) (*updatev1.PublishedPackage, error) {
 	record := accepted.Record
-	tag, err := u.store.pool.Exec(ctx,
+	digest := hex.EncodeToString(record.GetSha256())
+	transaction, err := u.store.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin recording package %s: %w", digest, err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	tag, err := transaction.Exec(ctx,
 		`INSERT INTO agent_packages (sha256, size, content, published_by, published_at)
 		VALUES ($1,$2,$3,$4,$5) ON CONFLICT (sha256) DO NOTHING`,
 		record.GetSha256(), int64(record.GetSize()), accepted.Content,
 		record.GetPublishedBy(), record.GetPublishedAt().AsTime().UTC())
 	if err != nil {
-		return nil, fmt.Errorf("record package %s: %w", hex.EncodeToString(record.GetSha256()), err)
+		return nil, fmt.Errorf("record package %s: %w", digest, err)
 	}
 	if tag.RowsAffected() == 1 {
+		draft.Target = "package/" + digest
+		draft.Change = audit.Change{After: digest}
+		if err := recordAudit(ctx, transaction, draft); err != nil {
+			return nil, err
+		}
+		if err := transaction.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit package %s: %w", digest, err)
+		}
 		return record, nil
+	}
+	if err := transaction.Rollback(ctx); err != nil {
+		return nil, fmt.Errorf("end the record of package %s: %w", digest, err)
 	}
 
 	var (
@@ -152,7 +177,7 @@ func (u *AgentUpdates) PublishPackage(ctx context.Context, accepted agentupdate.
 
 // Under the catalogs' lock, so two catalogs racing are ordered, and with every
 // package it names read inside the same transaction.
-func (u *AgentUpdates) PublishCatalog(ctx context.Context, accepted agentupdate.AcceptedCatalog) (*updatev1.PublishedCatalog, error) {
+func (u *AgentUpdates) PublishCatalog(ctx context.Context, accepted agentupdate.AcceptedCatalog, draft audit.Draft) (*updatev1.PublishedCatalog, error) {
 	record := accepted.Record
 	transaction, err := u.store.pool.Begin(ctx)
 	if err != nil {
@@ -206,6 +231,11 @@ func (u *AgentUpdates) PublishCatalog(ctx context.Context, accepted agentupdate.
 	if _, err := transaction.Exec(ctx, insertCatalogReleases, int64(record.GetVersion()), versions, payloads); err != nil {
 		return nil, fmt.Errorf("record the releases catalog %d names: %w", record.GetVersion(), err)
 	}
+	draft.Target = "catalog/" + strconv.FormatUint(record.GetVersion(), 10)
+	draft.Change = audit.Change{After: record.GetDigestSha256()}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
+	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit catalog %d: %w", record.GetVersion(), err)
 	}
@@ -234,7 +264,7 @@ func ungiven(named []agentupdate.Package, given []storedPackage) []string {
 // Under the tenant's assignment lock, with the newest catalog and every agent
 // it names read inside the same transaction, since either can change between
 // the request and the record.
-func (u *AgentUpdates) Assign(ctx context.Context, accepted agentupdate.AcceptedAssignment) (*updatev1.Assigned, error) {
+func (u *AgentUpdates) Assign(ctx context.Context, accepted agentupdate.AcceptedAssignment, draft audit.Draft) (*updatev1.Assigned, error) {
 	record := accepted.Record
 	transaction, err := u.store.pool.Begin(ctx)
 	if err != nil {
@@ -279,6 +309,11 @@ func (u *AgentUpdates) Assign(ctx context.Context, accepted agentupdate.Accepted
 	}
 	if err != nil {
 		return nil, fmt.Errorf("record the assignment of %d agents of %s: %w", len(accepted.AgentIDs), accepted.TenantID, err)
+	}
+	draft.Tenant = accepted.TenantID
+	draft.Change = audit.Change{After: accepted.Version}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the assignment of %d agents of %s: %w", len(accepted.AgentIDs), accepted.TenantID, err)

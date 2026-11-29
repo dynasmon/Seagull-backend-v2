@@ -52,6 +52,7 @@ type ServerOptions struct {
 	DescriptorLimiter *ratelimit.Limiter
 	Rollouts          AgentRollouts
 	Dispositions      Dispositions
+	Trail             *Trail
 	Metrics           *Metrics
 	Instrumentation   *httpx.Instrumentation
 	Logger            *slog.Logger
@@ -96,6 +97,7 @@ type Server struct {
 	rollouts     AgentRollouts
 
 	dispositions Dispositions
+	trail        *Trail
 }
 
 type route struct {
@@ -203,6 +205,7 @@ func newServer(options ServerOptions) (*Server, error) {
 		rollouts:     options.Rollouts,
 
 		dispositions: options.Dispositions,
+		trail:        options.Trail,
 	}, nil
 }
 

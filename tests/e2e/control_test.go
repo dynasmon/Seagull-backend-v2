@@ -150,6 +150,7 @@ type controlPlane struct {
 	updates        *publishedUpdates
 	rollouts       *startedRollouts
 	reported       *reportedStatus
+	audited        *auditedTopic
 	stopped        chan error
 }
 
@@ -223,10 +224,19 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		t.Fatalf("build a session store: %v", err)
 	}
 
+	audited := &auditedTopic{}
+	trail, err := control.NewTrail(control.TrailOptions{
+		Outbox: &keptOutbox{}, Topic: audited, Metrics: instruments, Logger: platform.Logger(),
+		Every: 50 * time.Millisecond, Batch: 100,
+	})
+	if err != nil {
+		t.Fatalf("build the audit trail: %v", err)
+	}
 	guard, err := control.NewGuard(control.GuardOptions{
 		Sessions: sessions,
 		Registry: registry,
 		Limiter:  limiter,
+		Trail:    trail,
 		Metrics:  instruments,
 		Logger:   platform.Logger(),
 	})
@@ -270,6 +280,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		UpdateRoot:        anchor,
 		Rollouts:          rollouts,
 		Dispositions:      newKeptDispositions(),
+		Trail:             trail,
 		Metrics:           instruments,
 		Instrumentation:   platform.HTTP(),
 		Logger:            platform.Logger(),
@@ -288,7 +299,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		t.Fatalf("build the renewal listener: %v", err)
 	}
 	evaluator, err := control.NewRolloutEvaluator(control.RolloutEvaluatorOptions{
-		Rollouts: rollouts, Updates: updates, UpdateRoot: anchor, Reports: reported,
+		Rollouts: rollouts, Updates: updates, UpdateRoot: anchor, Reports: reported, Trail: trail,
 		Metrics: instruments, Logger: platform.Logger(), Every: 50 * time.Millisecond,
 	})
 	if err != nil {
@@ -297,6 +308,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	platform.Add(listener)
 	platform.Add(renewals)
 	platform.Add(evaluator)
+	platform.Add(trail)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	running := &controlPlane{
@@ -314,6 +326,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		updates:        updates,
 		rollouts:       rollouts,
 		reported:       reported,
+		audited:        audited,
 		stopped:        make(chan error, 1),
 	}
 	go func() { running.stopped <- platform.Run(ctx) }()

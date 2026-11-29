@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -36,18 +37,22 @@ type HandlerOptions struct {
 	Lister       *Lister
 	Capacity     *Capacity
 	Limiter      *ratelimit.Limiter
+	Trail        Trail
 	Metrics      *Metrics
 	MaxBodyBytes int64
+	Now          func() time.Time
 }
 
 type Handler struct {
 	grants       Grants
 	capacity     *Capacity
 	limiter      *ratelimit.Limiter
+	trail        Trail
 	metrics      *Metrics
 	maxBodyBytes int64
 	dataset      Dataset
 	route        route
+	now          func() time.Time
 }
 
 func NewHandler(dataset Dataset, options HandlerOptions) (*Handler, error) {
@@ -65,14 +70,19 @@ func NewHandler(dataset Dataset, options HandlerOptions) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
 	return &Handler{
 		grants:       options.Grants,
 		capacity:     options.Capacity,
 		limiter:      options.Limiter,
+		trail:        options.Trail,
 		metrics:      options.Metrics,
 		maxBodyBytes: options.MaxBodyBytes,
 		dataset:      dataset,
 		route:        served,
+		now:          options.Now,
 	}, nil
 }
 

@@ -230,6 +230,7 @@ type RolloutEvaluator struct {
 	updates    AgentUpdates
 	updateRoot func() (*agentupdate.Root, error)
 	reports    Reports
+	trail      *Trail
 	metrics    *Metrics
 	logger     *slog.Logger
 	every      time.Duration
@@ -241,6 +242,7 @@ type RolloutEvaluatorOptions struct {
 	Updates    AgentUpdates
 	UpdateRoot func() (*agentupdate.Root, error)
 	Reports    Reports
+	Trail      *Trail
 	Metrics    *Metrics
 	Logger     *slog.Logger
 	Every      time.Duration
@@ -270,6 +272,7 @@ func NewRolloutEvaluator(options RolloutEvaluatorOptions) (*RolloutEvaluator, er
 		updates:    options.Updates,
 		updateRoot: options.UpdateRoot,
 		reports:    options.Reports,
+		trail:      options.Trail,
 		metrics:    options.Metrics,
 		logger:     options.Logger,
 		every:      options.Every,

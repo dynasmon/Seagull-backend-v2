@@ -17,6 +17,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -253,7 +254,7 @@ func newRolloutFleet(t *testing.T, h *harness, more int) *rolloutFleet {
 		if _, err := published.held.Register(context.Background(), &agentv1.Registration{
 			AgentId: fmt.Sprintf("web-%02d", index+2), TenantId: "default",
 			Platform: &agentv1.Platform{Os: "linux", Architecture: "amd64"},
-		}, "dev-admin", now); err != nil {
+		}, "dev-admin", now, audit.Draft{}); err != nil {
 			t.Fatal(err)
 		}
 	}

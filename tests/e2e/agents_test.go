@@ -12,6 +12,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
@@ -41,7 +42,7 @@ func newRegisteredAgents() *registeredAgents {
 	}
 }
 
-func (r *registeredAgents) Register(_ context.Context, asked *agentv1.Registration, actor string, at time.Time) (*agentv1.Agent, error) {
+func (r *registeredAgents) Register(_ context.Context, asked *agentv1.Registration, actor string, at time.Time, _ audit.Draft) (*agentv1.Agent, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
@@ -99,7 +100,7 @@ func (r *registeredAgents) History(_ context.Context, id string, tenants []strin
 	return &agentv1.History{AgentId: id, Transitions: r.trail[id]}, nil
 }
 
-func (r *registeredAgents) Move(_ context.Context, id string, tenants []string, asked agent.Move) (*agentv1.Agent, error) {
+func (r *registeredAgents) Move(_ context.Context, id string, tenants []string, asked agent.Move, _ audit.Draft) (*agentv1.Agent, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 
@@ -110,7 +111,7 @@ func (r *registeredAgents) Move(_ context.Context, id string, tenants []string, 
 	return r.apply(held, asked)
 }
 
-func (r *registeredAgents) Renew(_ context.Context, id string, asked agent.Move) (*agentv1.Agent, error) {
+func (r *registeredAgents) Renew(_ context.Context, id string, asked agent.Move, _ audit.Draft) (*agentv1.Agent, error) {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 

@@ -23,6 +23,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
 )
 
@@ -73,7 +74,7 @@ func (s policySigner) accepted(t *testing.T, tenant string, revision uint64, tar
 func registeredIn(t *testing.T, ctx context.Context, store *postgres.Store, tenant string) string {
 	t.Helper()
 	id := agentIdentifier(t)
-	if _, err := store.Agents().Register(ctx, &agentv1.Registration{AgentId: id, TenantId: tenant}, "it-admin", time.Now()); err != nil {
+	if _, err := store.Agents().Register(ctx, &agentv1.Registration{AgentId: id, TenantId: tenant}, "it-admin", time.Now(), drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register %s into %s: %v", id, tenant, err)
 	}
 	return id
@@ -125,7 +126,7 @@ func TestAnAgentIsHandedTheNewestRevisionOfItsTenantNamingItOnPostgresql(t *test
 
 	if _, err := store.Agents().Move(ctx, first, []string{tenant}, agent.Move{
 		To: agent.Disabled, Note: "the machine is rebuilt", Actor: "it-admin", At: time.Now(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable %s: %v", first, err)
 	}
 	if served, err := policies.Served(ctx, first); err != nil || served.State != agent.Disabled {

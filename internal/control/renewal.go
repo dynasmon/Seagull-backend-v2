@@ -9,10 +9,13 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/pki"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 const RenewalPath = "/v1/agents/certificate"
@@ -126,10 +129,18 @@ func (s *Server) renewCertificate() http.Handler {
 		}
 
 		move.Identity = signed.Identity
-		if _, err := s.agents.Renew(r.Context(), presented.AgentID, move); err != nil {
+		if _, err := s.agents.Renew(r.Context(), presented.AgentID, move, audit.Draft{
+			Actor:    audit.Agent(presented.AgentID),
+			Origin:   Origin(r),
+			At:       move.At,
+			Action:   auditv1.Event_ACTION_AGENT_RENEWED,
+			Resource: controlv1.Resource_RESOURCE_AGENTS,
+			Target:   presented.AgentID,
+		}); err != nil {
 			s.refuseRenewal(w, presented.AgentID, err)
 			return
 		}
+		s.trail.Recorded(auditv1.Event_ACTION_AGENT_RENEWED, 1)
 		s.metrics.certificateRenewed("renewed")
 		s.logger.Info("agent_certificate_renewed",
 			slog.String("agent_id", presented.AgentID),

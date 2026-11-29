@@ -13,6 +13,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 )
 
 func toldOf(t *testing.T, registry *postgres.Agents, agentID string) *agentv1.Admission {
@@ -35,7 +36,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 	defer cancel()
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	agentID := agentIdentifier(t)
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	if told := toldOf(t, registry, agentID); told.GetFingerprintSha256() != "" || told.GetReplacedFingerprintSha256() != "" {
@@ -43,7 +44,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 	}
 
 	first := certificateFor(t, agentID, at)
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: first, Actor: "it-admin", At: at}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: first, Actor: "it-admin", At: at}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("bind the first certificate: %v", err)
 	}
 	told := toldOf(t, registry, agentID)
@@ -54,7 +55,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 	second := certificateFor(t, agentID, at.Add(time.Minute))
 	request := agentFingerprint(t)
 	if _, err := registry.Renew(ctx, agentID, agent.Move{Identity: second, Actor: agentID, At: at.Add(time.Minute),
-		PresentedFingerprint: first.GetFingerprintSha256(), Request: request}); err != nil {
+		PresentedFingerprint: first.GetFingerprintSha256(), Request: request}, drafted(auditv1.Event_ACTION_AGENT_RENEWED)); err != nil {
 		t.Fatalf("renew: %v", err)
 	}
 	told = toldOf(t, registry, agentID)
@@ -65,7 +66,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 
 	third := certificateFor(t, agentID, at.Add(2*time.Minute))
 	if _, err := registry.Renew(ctx, agentID, agent.Move{Identity: third, Actor: agentID, At: at.Add(2 * time.Minute),
-		PresentedFingerprint: first.GetFingerprintSha256(), Request: request}); err != nil {
+		PresentedFingerprint: first.GetFingerprintSha256(), Request: request}, drafted(auditv1.Event_ACTION_AGENT_RENEWED)); err != nil {
 		t.Fatalf("renew again after a lost answer: %v", err)
 	}
 	if told := toldOf(t, registry, agentID); told.GetFingerprintSha256() != third.GetFingerprintSha256() ||
@@ -73,7 +74,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 		t.Fatalf("a renewal asked again was told as %v, and it tolerates what the agent still holds", told)
 	}
 
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Disabled, Note: "copied", Actor: "it-admin", At: at.Add(3 * time.Minute)}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Disabled, Note: "copied", Actor: "it-admin", At: at.Add(3 * time.Minute)}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	told = toldOf(t, registry, agentID)
@@ -87,7 +88,7 @@ func TestTheRegistryTellsTheDataPlaneWhichCertificateAnAgentIsAdmittedOnOnPostgr
 	}
 
 	fourth := certificateFor(t, agentID, at.Add(4*time.Minute))
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: fourth, Actor: "it-admin", At: at.Add(4 * time.Minute)}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: fourth, Actor: "it-admin", At: at.Add(4 * time.Minute)}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("an operator binds another certificate: %v", err)
 	}
 	if told := toldOf(t, registry, agentID); told.GetFingerprintSha256() != fourth.GetFingerprintSha256() ||
@@ -200,7 +201,7 @@ func TestAReplacedCertificateRefusedOnTheAgentListenerIsAnEpisodeOfTheCertificat
 		t.Fatalf("a renewal refused in the same episode left it %+v", mine)
 	}
 
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Disabled, Note: "copied", Actor: "it-admin", At: at.Add(5 * time.Minute)}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Disabled, Note: "copied", Actor: "it-admin", At: at.Add(5 * time.Minute)}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	publishedAll(t, registry)

@@ -25,6 +25,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/statusstore"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 )
 
@@ -48,14 +49,14 @@ func registered(t *testing.T, registry *postgres.Agents, owner string, moves ...
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	agentID := agentIdentifier(t)
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: owner}, "it-operator", time.Now().UTC()); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: owner}, "it-operator", time.Now().UTC(), drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register %s: %v", agentID, err)
 	}
 	for _, move := range moves {
 		if move.Identity != nil {
 			move.Identity = certificateFor(t, agentID, move.At)
 		}
-		if _, err := registry.Move(ctx, agentID, []string{owner}, move); err != nil {
+		if _, err := registry.Move(ctx, agentID, []string{owner}, move, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 			t.Fatalf("move %s: %v", agentID, err)
 		}
 	}

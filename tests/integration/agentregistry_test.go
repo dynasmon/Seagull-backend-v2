@@ -15,6 +15,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 )
 
 func agentIdentifier(t *testing.T) string {
@@ -66,7 +67,7 @@ func TestAnAgentIsRegisteredBoundAndRevokedOnPostgresql(t *testing.T) {
 		Platform:     &agentv1.Platform{Os: "linux", Architecture: "amd64", Hostname: agentID + ".internal"},
 		AgentVersion: "2.0.0",
 		Note:         "an integration sensor",
-	}, "it-operator", at)
+	}, "it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED))
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -75,13 +76,13 @@ func TestAnAgentIsRegisteredBoundAndRevokedOnPostgresql(t *testing.T) {
 	}
 
 	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"},
-		"it-operator", at); !errors.Is(err, agent.ErrRegistered) {
+		"it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); !errors.Is(err, agent.ErrRegistered) {
 		t.Fatalf("the same agent was registered twice: %v", err)
 	}
 
 	bound, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		Identity: certificateFor(t, agentID, at), Actor: "it-authority", At: at.Add(time.Minute),
-	})
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED))
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestAnAgentIsRegisteredBoundAndRevokedOnPostgresql(t *testing.T) {
 
 	revoked, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		To: agent.Revoked, Note: "the key leaked", Actor: "it-operator", At: at.Add(2 * time.Minute),
-	})
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED))
 	if err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
@@ -125,7 +126,7 @@ func TestAnAgentIsNeverReachedOutsideItsTenant(t *testing.T) {
 
 	agentID := agentIdentifier(t)
 	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"},
-		"it-operator", time.Now().UTC()); err != nil {
+		"it-operator", time.Now().UTC(), drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
@@ -134,7 +135,7 @@ func TestAnAgentIsNeverReachedOutsideItsTenant(t *testing.T) {
 	}
 	if _, err := registry.Move(ctx, agentID, []string{"another-tenant"}, agent.Move{
 		To: agent.Decommissioned, Note: "not mine", Actor: "outsider", At: time.Now().UTC(),
-	}); !errors.Is(err, agent.ErrUnknown) {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); !errors.Is(err, agent.ErrUnknown) {
 		t.Fatalf("an agent was retired from outside its tenant: %v", err)
 	}
 }
@@ -153,7 +154,7 @@ func TestACertificateIsNeverBoundToTwoAgents(t *testing.T) {
 	first, second := agentIdentifier(t), agentIdentifier(t)
 	for _, agentID := range []string{first, second} {
 		if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"},
-			"it-operator", at); err != nil {
+			"it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 			t.Fatalf("register %s: %v", agentID, err)
 		}
 	}
@@ -161,7 +162,7 @@ func TestACertificateIsNeverBoundToTwoAgents(t *testing.T) {
 	held := certificateFor(t, first, at)
 	if _, err := registry.Move(ctx, first, []string{"default"}, agent.Move{
 		Identity: held, Actor: "it-authority", At: at,
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("bind the first: %v", err)
 	}
 
@@ -174,7 +175,7 @@ func TestACertificateIsNeverBoundToTwoAgents(t *testing.T) {
 	}
 	if _, err := registry.Move(ctx, second, []string{"default"}, agent.Move{
 		Identity: stolen, Actor: "it-authority", At: at,
-	}); !errors.Is(err, agent.ErrMalformedIdentity) {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); !errors.Is(err, agent.ErrMalformedIdentity) {
 		t.Fatalf("one certificate was bound to two agents: %v", err)
 	}
 }
@@ -192,7 +193,7 @@ func TestADecisionStaysOutstandingUntilTheDataPlaneIsTold(t *testing.T) {
 	agentID := agentIdentifier(t)
 	at := time.Now().UTC()
 	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"},
-		"it-operator", at); err != nil {
+		"it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
@@ -217,7 +218,7 @@ func TestADecisionStaysOutstandingUntilTheDataPlaneIsTold(t *testing.T) {
 
 	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		To: agent.Revoked, Note: "the host was rebuilt", Actor: "it-operator", At: at.Add(time.Minute),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	waiting, err = registry.Outstanding(ctx, 500)
@@ -248,7 +249,7 @@ func TestTheRegistryPagesByIdentifierWithinTheScope(t *testing.T) {
 	at := time.Now().UTC()
 	for range 3 {
 		if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentIdentifier(t), TenantId: "default"},
-			"it-operator", at); err != nil {
+			"it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 			t.Fatalf("register: %v", err)
 		}
 	}
@@ -291,13 +292,13 @@ func TestTheRegistryTellsAnAgentListenerWhereAnAgentStands(t *testing.T) {
 	if _, err := registry.State(ctx, agentID); !errors.Is(err, agent.ErrUnknown) {
 		t.Fatalf("an agent never registered stands as %v", err)
 	}
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-operator", at); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-operator", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	if state, err := registry.State(ctx, agentID); err != nil || state != agent.Pending {
 		t.Fatalf("a registered agent stands as %q (%v)", state, err)
 	}
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Revoked, Note: "the key leaked", Actor: "it-operator", At: at.Add(time.Minute)}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{To: agent.Revoked, Note: "the key leaked", Actor: "it-operator", At: at.Add(time.Minute)}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if state, err := registry.State(ctx, agentID); err != nil || state != agent.Revoked || state.Admits() {

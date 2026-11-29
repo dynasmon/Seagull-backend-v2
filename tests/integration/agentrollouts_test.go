@@ -16,6 +16,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -265,7 +266,7 @@ func TestAReadingIsWrittenOnlyWhileTheRolloutStandsWhereItWasReadOnPostgresql(t 
 	}
 	if _, err := estate.store.Agents().Move(ctx, estate.agents[1], []string{estate.tenant}, agent.Move{
 		To: agent.Disabled, Note: "rebuilt", Actor: "it-admin", At: time.Now(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable an agent: %v", err)
 	}
 

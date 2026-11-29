@@ -14,6 +14,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
@@ -33,6 +34,7 @@ type stubAgents struct {
 	replacements map[string]agent.Replacement
 	older        map[string]bool
 	used         []usedCertificate
+	drafts       []audit.Draft
 	unreached    error
 	clock        time.Time
 }
@@ -63,7 +65,7 @@ func newStubAgents() *stubAgents {
 	}
 }
 
-func (s *stubAgents) Register(_ context.Context, asked *agentv1.Registration, actor string, at time.Time) (*agentv1.Agent, error) {
+func (s *stubAgents) Register(_ context.Context, asked *agentv1.Registration, actor string, at time.Time, draft audit.Draft) (*agentv1.Agent, error) {
 	if s.unreached != nil {
 		return nil, s.unreached
 	}
@@ -76,6 +78,7 @@ func (s *stubAgents) Register(_ context.Context, asked *agentv1.Registration, ac
 	}
 	s.held[registered.GetAgentId()] = registered
 	s.trail[registered.GetAgentId()] = []*agentv1.Transition{line}
+	s.drafts = append(s.drafts, draft)
 	return registered, nil
 }
 
@@ -122,7 +125,7 @@ func (s *stubAgents) History(ctx context.Context, id string, tenants []string) (
 	return &agentv1.History{AgentId: id, Transitions: s.trail[id]}, nil
 }
 
-func (s *stubAgents) Move(ctx context.Context, id string, tenants []string, asked agent.Move) (*agentv1.Agent, error) {
+func (s *stubAgents) Move(ctx context.Context, id string, tenants []string, asked agent.Move, _ audit.Draft) (*agentv1.Agent, error) {
 	held, err := s.Agent(ctx, id, tenants)
 	if err != nil {
 		return nil, err
@@ -130,7 +133,8 @@ func (s *stubAgents) Move(ctx context.Context, id string, tenants []string, aske
 	return s.apply(held, asked)
 }
 
-func (s *stubAgents) Renew(_ context.Context, id string, asked agent.Move) (*agentv1.Agent, error) {
+func (s *stubAgents) Renew(_ context.Context, id string, asked agent.Move, draft audit.Draft) (*agentv1.Agent, error) {
+	s.drafts = append(s.drafts, draft)
 	if s.unreached != nil {
 		return nil, s.unreached
 	}

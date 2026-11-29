@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -53,7 +54,7 @@ func active(t *testing.T, held *stubAgents, id string) {
 	issued.Identity.FingerprintSha256 = hex.EncodeToString(fingerprint[:])
 	if _, err := held.Move(t.Context(), id, []string{"default"}, agent.Move{
 		Identity: issued.Identity, Actor: "dev-admin", At: at, Authority: authoritySubject,
-	}); err != nil {
+	}, audit.Draft{}); err != nil {
 		t.Fatalf("bind a first certificate: %v", err)
 	}
 }
@@ -169,7 +170,7 @@ func TestAnAgentThePlatformStoppedListeningToDoesNotRenew(t *testing.T) {
 			active(t, held, "web-01")
 			if _, err := held.Move(t.Context(), "web-01", []string{"default"}, agent.Move{
 				To: to, Note: "the machine was retired", Actor: "dev-admin", At: held.clock,
-			}); err != nil {
+			}, audit.Draft{}); err != nil {
 				t.Fatalf("move the agent to %s: %v", to, err)
 			}
 

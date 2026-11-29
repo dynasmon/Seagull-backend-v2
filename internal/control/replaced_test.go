@@ -15,6 +15,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentfinding"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -29,7 +30,7 @@ func replacedBy(t *testing.T, held *stubAgents, id string) {
 	if err != nil {
 		t.Fatalf("sign another certificate: %v", err)
 	}
-	if _, err := held.Move(t.Context(), id, []string{"default"}, agent.Move{Identity: issued.Identity, Actor: "dev-admin", At: at}); err != nil {
+	if _, err := held.Move(t.Context(), id, []string{"default"}, agent.Move{Identity: issued.Identity, Actor: "dev-admin", At: at}, audit.Draft{}); err != nil {
 		t.Fatalf("bind another certificate: %v", err)
 	}
 }

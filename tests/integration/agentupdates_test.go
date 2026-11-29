@@ -22,6 +22,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -321,7 +322,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNamesOnPostgresql
 	}
 	if _, err := store.Agents().Move(ctx, assigned, []string{tenant}, agent.Move{
 		To: agent.Disabled, Note: "the machine is rebuilt", Actor: "it-admin", At: time.Now(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable the agent: %v", err)
 	}
 	if handed, err := updates.Package(ctx, assigned, later.Record.GetSha256()); err != nil || handed.State != agent.Disabled || handed.Content != nil {

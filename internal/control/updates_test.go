@@ -26,6 +26,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -569,7 +570,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNames(t *testing.
 	refusedWith(t, askPackage(t, facing, "web-77", digest), http.StatusNotFound, control.CodeUnknownAgent)
 	if _, err := published.held.Move(t.Context(), "web-01", []string{"default"}, agent.Move{
 		To: agent.Disabled, Note: "the machine is being rebuilt", Actor: "dev-admin", At: published.held.clock,
-	}); err != nil {
+	}, audit.Draft{}); err != nil {
 		t.Fatalf("disable the agent: %v", err)
 	}
 	refusedWith(t, askPackage(t, facing, "web-01", digest), http.StatusForbidden, control.CodeNotAdmitted)

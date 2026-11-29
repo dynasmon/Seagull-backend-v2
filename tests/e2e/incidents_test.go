@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/incident"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
@@ -101,7 +102,7 @@ func (o *openedIncidents) History(_ context.Context, id string, tenants []string
 	return &incidentv1.History{IncidentId: id, Transitions: o.trail[id]}, nil
 }
 
-func (o *openedIncidents) Move(_ context.Context, id string, tenants []string, asked incident.Move) (*incidentv1.Incident, error) {
+func (o *openedIncidents) Move(_ context.Context, id string, tenants []string, asked incident.Move, _ audit.Draft) (*incidentv1.Incident, error) {
 	o.mutex.Lock()
 	defer o.mutex.Unlock()
 

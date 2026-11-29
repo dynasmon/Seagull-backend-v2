@@ -65,6 +65,7 @@ func agentListening(t *testing.T, held *stubAgents) (http.Handler, *metrics.Regi
 	signing, bundle := testAuthority(t)
 	registry := metrics.New("control-api-presented")
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: newStubPolicies(held), Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		ReplacedTolerance: time.Minute, Now: func() time.Time { return listenerClock },
 		Metrics: control.NewMetrics(registry), Logger: slog.New(slog.DiscardHandler),

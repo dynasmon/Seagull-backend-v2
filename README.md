@@ -9,9 +9,9 @@
 <!-- progress:start -->
 ## Backlog progress
 
-**40% to go** · 60% built · updated on 2026-11-26
+**39% to go** · 61% built · updated on 2026-11-29
 
-<img src="docs/assets/backlog-progress.svg" width="400" alt="Backlog progress: a 10 by 10 grid with 60 filled squares for completed work and 40 outlined squares for remaining work. Each square represents 1 percentage point.">
+<img src="docs/assets/backlog-progress.svg" width="400" alt="Backlog progress: a 10 by 10 grid with 61 filled squares for completed work and 39 outlined squares for remaining work. Each square represents 1 percentage point.">
 
 **Each square = 1 percentage point** · Filled = built · Outlined = to go
 
@@ -22,7 +22,7 @@ Progress counts the backend backlog's cards, a partial card as half. The cards l
 - **Foundation** — Test harness and backtesting *(partial)*
 - **Correctness** — Judge a Store Rebuild by What It Promises a Writer
 - **Fleet visibility** — Detect Fleet Integrity Anomalies: Silence, Duplicate Identity and Tampering *(partial)*
-- **Production** — Security Audit Log · Observability Contract per Process *(partial)* · Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Bootstrap Enrollment With Single-Use Tokens · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
+- **Production** — Security Audit Log *(partial)* · Observability Contract per Process *(partial)* · Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Bootstrap Enrollment With Single-Use Tokens · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
 - **Linux SIEM** — Decide How a New Event Class Enters the Platform · Process Execution Events · Privilege and Account Management Events · File Integrity Events · Network Connection and DNS Events · Rule Language: Address Ranges, Distinct Counts and Reference Lists · Correlate Across Agents by Repartitioning on the Group Key · Backtest a Ruleset Against Recorded Telemetry · Detection Content Library and ATT&CK Coverage · Hunt Analytics and Investigative Indexes · Alert Tuning as a Published, Audited Document
 - **SOC and operator identity** — Federated Operator Identity and the Browser-Facing API · Service Accounts and API Tokens for Integrations · Case Management · Notifications and Outbound Integrations · Saved and Scheduled Searches
 - **Fleet management** — Signed Agent Policy Service *(partial)* · Agent Release Distribution and Staged Rollout *(partial)*

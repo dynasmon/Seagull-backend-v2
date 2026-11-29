@@ -86,17 +86,6 @@ func controlAPI(ctx context.Context) error {
 		platform.Logger().Warn("rate_limit_off", slog.String("setting", rateSetting))
 	}
 
-	guard, err := control.NewGuard(control.GuardOptions{
-		Sessions: sessions,
-		Registry: registry,
-		Limiter:  operators,
-		Metrics:  instruments,
-		Logger:   platform.Logger(),
-	})
-	if err != nil {
-		return err
-	}
-
 	published, err := publishedRulesets(ctx, settings, platform)
 	if err != nil {
 		return err
@@ -146,17 +135,53 @@ func controlAPI(ctx context.Context) error {
 	}
 	defer decisions.Close()
 
+	recorded, err := broker.NewAudit(broker.Config{
+		Brokers:         settings.brokers,
+		Topic:           settings.topology.Audit.Name,
+		MaxMessageBytes: settings.topology.Audit.MaxMessageBytes,
+		ClientID:        serviceName,
+		Security:        settings.security,
+	})
+	if err != nil {
+		return err
+	}
+	defer recorded.Close()
+
 	agentCtx, cancelAgents := context.WithTimeout(ctx, settings.startTimeout)
 	defer cancelAgents()
-	drift, err := admissions.VerifyTopics(agentCtx, settings.topology.Agents, settings.topology.AgentFindings)
+	drift, err := admissions.VerifyTopics(agentCtx, settings.topology.Agents, settings.topology.AgentFindings, settings.topology.Audit)
 	if err != nil {
 		return err
 	}
 	for _, entry := range drift {
 		platform.Logger().Warn("backbone_topology_drift", slog.String("drift", entry))
 	}
-	broker.LogDurability(ctx, platform.Logger(), settings.topology.Rulesets, settings.topology.Agents, settings.topology.AgentFindings)
-	broker.ObserveDurability(platform.Metrics(), settings.topology.Rulesets, settings.topology.Agents, settings.topology.AgentFindings)
+	broker.LogDurability(ctx, platform.Logger(), settings.topology.Rulesets, settings.topology.Agents, settings.topology.AgentFindings, settings.topology.Audit)
+	broker.ObserveDurability(platform.Metrics(), settings.topology.Rulesets, settings.topology.Agents, settings.topology.AgentFindings, settings.topology.Audit)
+
+	trail, err := control.NewTrail(control.TrailOptions{
+		Outbox:  raised.Audit(),
+		Topic:   recorded,
+		Metrics: instruments,
+		Logger:  platform.Logger(),
+		Every:   settings.announceEvery,
+		Batch:   settings.announceBatch,
+	})
+	if err != nil {
+		return err
+	}
+
+	guard, err := control.NewGuard(control.GuardOptions{
+		Sessions: sessions,
+		Registry: registry,
+		Limiter:  operators,
+		Trail:    trail,
+		Metrics:  instruments,
+		Logger:   platform.Logger(),
+	})
+	if err != nil {
+		return err
+	}
 
 	seen, err := clickhouse.NewLiveness(settings.telemetry, settings.livenessHorizon, settings.livenessBackdating)
 	if err != nil {
@@ -260,6 +285,7 @@ func controlAPI(ctx context.Context) error {
 			settings.descriptionsPerSecond, settings.descriptionBurst, settings.trackedDescribed),
 		Rollouts:        raised.AgentRollouts(),
 		Dispositions:    raised.Dispositions(),
+		Trail:           trail,
 		Metrics:         instruments,
 		Instrumentation: platform.HTTP(),
 		Logger:          platform.Logger(),
@@ -314,6 +340,7 @@ func controlAPI(ctx context.Context) error {
 	platform.Add(renewals)
 	platform.Add(announcer)
 	platform.Add(carrier)
+	platform.Add(trail)
 	platform.Add(sweeper{sessions: sessions, every: settings.sessionLife})
 	fleet, err := control.NewFleetReader(control.FleetReaderOptions{
 		Registry: raised.Agents(),
@@ -333,6 +360,7 @@ func controlAPI(ctx context.Context) error {
 			Updates:    raised.AgentUpdates(),
 			UpdateRoot: updateRoot,
 			Reports:    seen,
+			Trail:      trail,
 			Metrics:    instruments,
 			Logger:     platform.Logger(),
 			Every:      settings.rolloutEvery,

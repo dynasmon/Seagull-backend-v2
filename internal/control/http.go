@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
@@ -100,9 +101,19 @@ func (s *Server) openSession() http.Handler {
 			return
 		}
 
-		session, token, err := s.sessions.Open(caller.Subject, caller.Binding, s.now(), asked.GetRequestedLifetime().AsDuration())
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_SESSION_OPENED, controlv1.Resource_RESOURCE_SESSIONS, "", "")
+		session, token, err := s.sessions.Open(caller.Subject, caller.Binding, at, asked.GetRequestedLifetime().AsDuration())
 		if err != nil {
+			draft.Action = auditv1.Event_ACTION_SESSION_REFUSED
+			_ = s.trail.Failed(r.Context(), draft, "session_refused")
 			s.unavailable(w, "session_refused", err)
+			return
+		}
+		draft.Target = session.ID()
+		if err := s.trail.Succeeded(r.Context(), draft); err != nil {
+			s.sessions.Revoke(session.ID())
+			s.unavailable(w, "session_unrecorded", err)
 			return
 		}
 		s.metrics.sessionOpened(s.sessions.Live())
@@ -138,9 +149,12 @@ func (s *Server) revokeSession() http.Handler {
 			return
 		}
 
+		draft := s.drafted(r, caller, s.now(), auditv1.Event_ACTION_SESSION_REVOKED, controlv1.Resource_RESOURCE_SESSIONS, asked.GetSessionId(), "")
 		if asked.GetSessionId() == "" || asked.GetSessionId() == caller.Session.ID() {
 			ended := s.sessions.Revoke(caller.Session.ID())
 			s.metrics.sessionsEnded("caller", ended, s.sessions.Live())
+			draft.Target = caller.Session.ID()
+			s.revoked(r, draft, ended)
 			respond(w, http.StatusOK, &controlv1.RevocationResponse{Revoked: uint32(ended)})
 			return
 		}
@@ -148,12 +162,13 @@ func (s *Server) revokeSession() http.Handler {
 		decision := caller.Grant.Decide(authz.Permission{Resource: authz.Sessions, Action: authz.Delete})
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden, "ending another caller's session needs "+decision.Permission.String())
+			s.deny(w, r, caller, draft, "", http.StatusForbidden, CodeForbidden, "ending another caller's session needs "+decision.Permission.String())
 			return
 		}
 
 		ended := s.sessions.Revoke(asked.GetSessionId())
 		s.metrics.sessionsEnded("administrator", ended, s.sessions.Live())
+		s.revoked(r, draft, ended)
 		respond(w, http.StatusOK, &controlv1.RevocationResponse{Revoked: uint32(ended)})
 	})
 }
@@ -246,7 +261,8 @@ func (s *Server) listSessions() http.Handler {
 			decision := caller.Grant.Decide(authz.Permission{Resource: authz.Sessions, Action: authz.Read})
 			s.metrics.decided(decision)
 			if !decision.Allowed() {
-				Refuse(w, http.StatusForbidden, CodeForbidden, "reading another caller's sessions needs "+decision.Permission.String())
+				draft := s.drafted(r, caller, s.now(), auditv1.Event_ACTION_PERMISSION_DENIED, controlv1.Resource_RESOURCE_SESSIONS, "", "")
+				s.deny(w, r, caller, draft, "", http.StatusForbidden, CodeForbidden, "reading another caller's sessions needs "+decision.Permission.String())
 				return
 			}
 		}

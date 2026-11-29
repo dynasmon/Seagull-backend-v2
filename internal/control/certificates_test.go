@@ -127,6 +127,7 @@ func TestAListenerRefusesToServeOnABundleThatDoesNotTrustItsAuthority(t *testing
 	_, elsewhere := testAuthority(t)
 
 	_, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: newStubAgents(), Admissions: &stubAdmissions{}, Policies: newStubPolicies(nil),

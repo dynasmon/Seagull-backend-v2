@@ -127,6 +127,8 @@ type harness struct {
 	registry *control.Registry
 	metrics  *control.Metrics
 	scraped  *metrics.Registry
+	trail    *control.Trail
+	outbox   *memoryOutbox
 }
 
 func newHarness(t *testing.T, limiter *ratelimit.Limiter) *harness {
@@ -158,10 +160,12 @@ func newHarness(t *testing.T, limiter *ratelimit.Limiter) *harness {
 		t.Fatalf("build a session store: %v", err)
 	}
 
+	trail, outbox, _ := testTrail(t, instruments)
 	guard, err := control.NewGuard(control.GuardOptions{
 		Sessions: sessions,
 		Registry: registry,
 		Limiter:  limiter,
+		Trail:    trail,
 		Metrics:  instruments,
 		Logger:   logger,
 		Now:      func() time.Time { return now },
@@ -169,7 +173,7 @@ func newHarness(t *testing.T, limiter *ratelimit.Limiter) *harness {
 	if err != nil {
 		t.Fatalf("build a guard: %v", err)
 	}
-	return &harness{guard: guard, sessions: sessions, registry: registry, metrics: instruments, scraped: scraped}
+	return &harness{guard: guard, sessions: sessions, registry: registry, metrics: instruments, scraped: scraped, trail: trail, outbox: outbox}
 }
 
 func certificate(commonName string) *x509.Certificate {
@@ -388,6 +392,7 @@ func TestAnExpiredSessionIsRefusedAsExpired(t *testing.T) {
 	guard, err := control.NewGuard(control.GuardOptions{
 		Sessions: sessions,
 		Registry: h.registry,
+		Trail:    h.trail,
 		Metrics:  h.metrics,
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:      func() time.Time { return now },

@@ -691,12 +691,15 @@ services:
         VERSION: ${SEAGULL_VERSION:-dev}
         REVISION: ${SEAGULL_REVISION:-unknown}
     depends_on:
+      backbone-migrator:
+        condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
     networks: [backbone, agents]
     ports:
       - "${SEAGULL_QUERY_API_PUBLISH:-127.0.0.1:8444}:8444"
     environment:
+      <<: *backbone
       SEAGULL_QUERY_API_ADDRESS: 0.0.0.0:8444
       SEAGULL_QUERY_API_TLS_CERT: /run/pki/query-api.pem
       SEAGULL_QUERY_API_TLS_KEY: /run/pki/query-api-key.pem

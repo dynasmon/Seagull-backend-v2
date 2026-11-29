@@ -12,6 +12,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
+	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ruleset"
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	rulesetv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/ruleset/v1"
@@ -210,5 +211,61 @@ func TestTheWitnessesLentAreBounded(t *testing.T) {
 	}
 	if held := len(trail.witnesses); held > maxWitnesses {
 		t.Fatalf("held %d witnesses of publications that never reached the log", held)
+	}
+}
+
+type pinnedOutbox struct {
+	held      []audit.Record
+	unwritten error
+}
+
+func (p *pinnedOutbox) Record(_ context.Context, records ...audit.Record) error {
+	if p.unwritten != nil {
+		return p.unwritten
+	}
+	p.held = append(p.held, records...)
+	return nil
+}
+
+func (p *pinnedOutbox) Derive(context.Context, ...audit.Record) (int, error) { return 0, nil }
+
+func (p *pinnedOutbox) Outstanding(context.Context, int) ([]audit.Record, int, error) {
+	return nil, 0, nil
+}
+
+func (p *pinnedOutbox) Announced(context.Context, []string) error { return nil }
+
+type silentTopic struct{}
+
+func (silentTopic) Publish(context.Context, ...audit.Record) error { return nil }
+
+func TestThePolicyAProcessIsPinnedToIsRecordedOrItDoesNotStart(t *testing.T) {
+	outbox := &pinnedOutbox{}
+	trail, err := control.NewTrail(control.TrailOptions{
+		Outbox: outbox, Topic: silentTopic{}, Metrics: control.NewMetrics(metrics.New("pinned")),
+		Logger: slog.New(slog.DiscardHandler), Every: time.Hour, Batch: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := shipped(t)
+	if err := pinned(context.Background(), trail, policy, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox.held) != 1 {
+		t.Fatalf("recorded %d events for one policy pinned", len(outbox.held))
+	}
+	var recorded auditv1.Event
+	if err := proto.Unmarshal(outbox.held[0].Event, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded.GetAction() != auditv1.Event_ACTION_ACCESS_POLICY_LOADED || recorded.GetChange().GetAfter() != policy.ID().String() ||
+		recorded.GetActor().GetKind() != auditv1.Event_Actor_KIND_PLATFORM || recorded.GetTenantId() != "" {
+		t.Fatalf("the policy was recorded as %v", &recorded)
+	}
+
+	outbox.unwritten = errors.New("the store went away")
+	if err := pinned(context.Background(), trail, policy, time.Minute); err == nil {
+		t.Fatal("a process that could not record its policy would start")
 	}
 }

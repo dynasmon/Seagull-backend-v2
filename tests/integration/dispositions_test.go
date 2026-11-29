@@ -16,6 +16,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/disposition"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	vulnerabilityv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/vulnerability/v1"
 )
 
@@ -47,7 +48,7 @@ func dispose(t *testing.T, ctx context.Context, store *postgres.Store, asked dis
 	if err != nil {
 		t.Fatalf("decide a disposition: %v", err)
 	}
-	if err := store.Dispositions().Record(ctx, made); err != nil {
+	if err := store.Dispositions().Record(ctx, made, drafted(auditv1.Event_ACTION_DISPOSITION_RECORDED)); err != nil {
 		t.Fatalf("record %s: %v", made.GetDispositionId(), err)
 	}
 	return made
@@ -100,7 +101,7 @@ func TestADispositionIsReadBackExactlyAsItWasRecordedOnPostgresql(t *testing.T) 
 	if err != nil {
 		t.Fatalf("decide: %v", err)
 	}
-	if err := store.Dispositions().Record(ctx, narrowed); err != nil {
+	if err := store.Dispositions().Record(ctx, narrowed, drafted(auditv1.Event_ACTION_DISPOSITION_RECORDED)); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	everywhere := dispose(t, ctx, store, disposed{tenant: tenant, vulnerability: "CVE-2026-1001", at: at.Add(time.Second)})
@@ -141,7 +142,7 @@ func TestADispositionIsReachedOnlyWithinTheCallersTenantsOnPostgresql(t *testing
 	}
 
 	withdrawal := disposition.Withdrawal{Reason: "not ours to end", Actor: "it-responder", At: at.Add(time.Minute)}
-	if _, err := store.Dispositions().Withdraw(ctx, hidden.GetDispositionId(), []string{ours}, withdrawal); !errors.Is(err, disposition.ErrUnknown) {
+	if _, err := store.Dispositions().Withdraw(ctx, hidden.GetDispositionId(), []string{ours}, withdrawal, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN)); !errors.Is(err, disposition.ErrUnknown) {
 		t.Fatalf("withdrawing a disposition of another tenant answered %v", err)
 	}
 	if listed := search(t, ctx, store, &vulnerabilityv1.DispositionQuery{}, []string{theirs}, at.Add(time.Hour)); len(listed) != 1 || !proto.Equal(listed[0], hidden) {
@@ -159,7 +160,7 @@ func TestALapsedDispositionIsListedOnlyWhenAskedForOnPostgresql(t *testing.T) {
 	inForce := dispose(t, ctx, store, disposed{tenant: tenant, vulnerability: "CVE-2026-3001", at: now.Add(-time.Hour)})
 	ended := dispose(t, ctx, store, disposed{tenant: tenant, vulnerability: "CVE-2026-3002", at: now.Add(-30 * time.Minute)})
 	withdrawn, err := store.Dispositions().Withdraw(ctx, ended.GetDispositionId(), []string{tenant},
-		disposition.Withdrawal{Reason: "the fix shipped", Actor: "it-admin", At: now.Add(-10 * time.Minute)})
+		disposition.Withdrawal{Reason: "the fix shipped", Actor: "it-admin", At: now.Add(-10 * time.Minute)}, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN))
 	if err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
@@ -217,18 +218,18 @@ func TestADispositionIsWithdrawnOnceOnPostgresql(t *testing.T) {
 	made := dispose(t, ctx, store, disposed{tenant: tenant, vulnerability: "CVE-2026-5000", at: at})
 	withdrawal := disposition.Withdrawal{Reason: "the fix shipped", Actor: "it-admin", At: at.Add(time.Second)}
 
-	withdrawn, err := store.Dispositions().Withdraw(ctx, made.GetDispositionId(), []string{tenant}, withdrawal)
+	withdrawn, err := store.Dispositions().Withdraw(ctx, made.GetDispositionId(), []string{tenant}, withdrawal, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN))
 	if err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
 	withdrawal.At = at.Add(2 * time.Second)
-	if _, err := store.Dispositions().Withdraw(ctx, made.GetDispositionId(), []string{tenant}, withdrawal); !errors.Is(err, disposition.ErrLapsed) {
+	if _, err := store.Dispositions().Withdraw(ctx, made.GetDispositionId(), []string{tenant}, withdrawal, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN)); !errors.Is(err, disposition.ErrLapsed) {
 		t.Errorf("withdrawing it again answered %v", err)
 	}
 	if listed := search(t, ctx, store, &vulnerabilityv1.DispositionQuery{Lapsed: true}, []string{tenant}, at.Add(time.Hour)); len(listed) != 1 || !proto.Equal(listed[0], withdrawn) {
 		t.Errorf("the store holds\n%v\nand the withdrawal answered\n%v", listed, withdrawn)
 	}
-	if _, err := store.Dispositions().Withdraw(ctx, "0f8e4a52-1c3b-4d6e-9f70-a1b2c3d4e5f6", []string{tenant}, withdrawal); !errors.Is(err, disposition.ErrUnknown) {
+	if _, err := store.Dispositions().Withdraw(ctx, "0f8e4a52-1c3b-4d6e-9f70-a1b2c3d4e5f6", []string{tenant}, withdrawal, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN)); !errors.Is(err, disposition.ErrUnknown) {
 		t.Errorf("withdrawing a disposition nobody recorded answered %v", err)
 	}
 }
@@ -271,7 +272,7 @@ func TestAWithdrawalThatLostTheKeyIsToldTheDispositionLapsedOnPostgresql(t *test
 	answered := make(chan error, 1)
 	go func() {
 		_, err := store.Dispositions().Withdraw(ctx, made.GetDispositionId(), []string{tenant},
-			disposition.Withdrawal{Reason: "withdrawn second", Actor: "it-admin", At: at.Add(2 * time.Second)})
+			disposition.Withdrawal{Reason: "withdrawn second", Actor: "it-admin", At: at.Add(2 * time.Second)}, drafted(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN))
 		answered <- err
 	}()
 	for waiting := 0; waiting == 0; {
@@ -317,7 +318,7 @@ func TestADispositionNamingAnAgentItsTenantNeverRegisteredIsRefusedOnPostgresql(
 		if err != nil {
 			t.Fatalf("decide: %v", err)
 		}
-		if err := store.Dispositions().Record(ctx, made); !errors.Is(err, disposition.ErrUnregistered) {
+		if err := store.Dispositions().Record(ctx, made, drafted(auditv1.Event_ACTION_DISPOSITION_RECORDED)); !errors.Is(err, disposition.ErrUnregistered) {
 			t.Errorf("%s: recording answered %v", name, err)
 		}
 	}

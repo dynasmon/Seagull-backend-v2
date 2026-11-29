@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/disposition"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
@@ -50,7 +51,7 @@ func newStubDispositions() *stubDispositions {
 	return &stubDispositions{page: &vulnerabilityv1.DispositionPage{}}
 }
 
-func (s *stubDispositions) Record(_ context.Context, recorded *vulnerabilityv1.Disposition) error {
+func (s *stubDispositions) Record(_ context.Context, recorded *vulnerabilityv1.Disposition, _ audit.Draft) error {
 	if s.err != nil {
 		return s.err
 	}
@@ -58,7 +59,7 @@ func (s *stubDispositions) Record(_ context.Context, recorded *vulnerabilityv1.D
 	return nil
 }
 
-func (s *stubDispositions) Withdraw(_ context.Context, id string, tenants []string, act disposition.Withdrawal) (*vulnerabilityv1.Disposition, error) {
+func (s *stubDispositions) Withdraw(_ context.Context, id string, tenants []string, act disposition.Withdrawal, _ audit.Draft) (*vulnerabilityv1.Disposition, error) {
 	s.withdrawals = append(s.withdrawals, stubWithdrawal{id: id, tenants: tenants, act: act})
 	if s.err != nil {
 		return nil, s.err

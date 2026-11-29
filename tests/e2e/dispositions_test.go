@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/disposition"
 	vulnerabilityv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/vulnerability/v1"
@@ -30,14 +31,14 @@ func newKeptDispositions() *keptDispositions {
 	return &keptDispositions{held: map[string]*vulnerabilityv1.Disposition{}}
 }
 
-func (k *keptDispositions) Record(_ context.Context, recorded *vulnerabilityv1.Disposition) error {
+func (k *keptDispositions) Record(_ context.Context, recorded *vulnerabilityv1.Disposition, _ audit.Draft) error {
 	k.mutex.Lock()
 	defer k.mutex.Unlock()
 	k.held[recorded.GetDispositionId()] = recorded
 	return nil
 }
 
-func (k *keptDispositions) Withdraw(_ context.Context, id string, tenants []string, withdrawal disposition.Withdrawal) (*vulnerabilityv1.Disposition, error) {
+func (k *keptDispositions) Withdraw(_ context.Context, id string, tenants []string, withdrawal disposition.Withdrawal, _ audit.Draft) (*vulnerabilityv1.Disposition, error) {
 	k.mutex.Lock()
 	defer k.mutex.Unlock()
 	held, found := k.held[id]

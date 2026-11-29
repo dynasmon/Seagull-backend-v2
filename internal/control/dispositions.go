@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/disposition"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	vulnerabilityv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/vulnerability/v1"
 )
 
@@ -22,8 +25,8 @@ const (
 // no driver, and every call carries the tenants the policy granted this caller
 // rather than a filter they supplied.
 type Dispositions interface {
-	Record(ctx context.Context, recorded *vulnerabilityv1.Disposition) error
-	Withdraw(ctx context.Context, id string, tenants []string, withdrawal disposition.Withdrawal) (*vulnerabilityv1.Disposition, error)
+	Record(ctx context.Context, recorded *vulnerabilityv1.Disposition, draft audit.Draft) error
+	Withdraw(ctx context.Context, id string, tenants []string, withdrawal disposition.Withdrawal, draft audit.Draft) (*vulnerabilityv1.Disposition, error)
 	Page(ctx context.Context, asked *vulnerabilityv1.DispositionQuery, tenants []string, at time.Time) (*vulnerabilityv1.DispositionPage, error)
 }
 
@@ -42,24 +45,27 @@ func (s *Server) recordDisposition() http.Handler {
 			return
 		}
 
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_DISPOSITION_RECORDED, controlv1.Resource_RESOURCE_VULNERABILITIES, "", asked.GetReason())
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Vulnerabilities, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"deciding about a vulnerability of "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
 
-		recorded, err := disposition.Record(&asked, caller.Subject, s.now())
+		recorded, err := disposition.Record(&asked, caller.Subject, at)
 		if err == nil {
-			err = s.dispositions.Record(r.Context(), recorded)
+			err = s.dispositions.Record(r.Context(), recorded, draft)
 		}
 		if err != nil {
 			s.metrics.disposed("refused")
 			s.refuseDisposition(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		kind, _ := disposition.KindOf(recorded.GetKind())
 		s.metrics.disposed(kind.String())
 		s.logger.Info("vulnerability_disposition_recorded",
@@ -87,13 +93,17 @@ func (s *Server) withdrawDisposition() http.Handler {
 			return
 		}
 
+		at := s.now()
 		withdrawn, err := s.dispositions.Withdraw(r.Context(), r.PathValue("id"), caller.Grant.Tenants(),
-			disposition.Withdrawal{Reason: asked.GetReason(), Actor: caller.Subject, At: s.now()})
+			disposition.Withdrawal{Reason: asked.GetReason(), Actor: caller.Subject, At: at},
+			s.drafted(r, caller, at, auditv1.Event_ACTION_DISPOSITION_WITHDRAWN, controlv1.Resource_RESOURCE_VULNERABILITIES,
+				r.PathValue("id"), asked.GetReason()))
 		if err != nil {
 			s.metrics.disposed("refused")
 			s.refuseDisposition(w, err)
 			return
 		}
+		s.trail.Recorded(auditv1.Event_ACTION_DISPOSITION_WITHDRAWN, 1)
 		s.metrics.disposed("withdrawn")
 		s.logger.Info("vulnerability_disposition_withdrawn",
 			slog.String("disposition_id", withdrawn.GetDispositionId()),

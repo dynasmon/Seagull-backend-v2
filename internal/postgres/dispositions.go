@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/disposition"
 	vulnerabilityv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/vulnerability/v1"
 )
@@ -47,12 +48,18 @@ type Dispositions struct {
 
 func (s *Store) Dispositions() *Dispositions { return &Dispositions{store: s} }
 
-func (d *Dispositions) Record(ctx context.Context, recorded *vulnerabilityv1.Disposition) error {
+func (d *Dispositions) Record(ctx context.Context, recorded *vulnerabilityv1.Disposition, draft audit.Draft) error {
 	kind, known := disposition.KindOf(recorded.GetKind())
 	if !known {
 		return fmt.Errorf("%w: %s is not a kind of disposition", disposition.ErrMalformed, recorded.GetKind())
 	}
-	tag, err := d.store.pool.Exec(ctx, insertDisposition,
+	transaction, err := d.store.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin recording disposition %s: %w", recorded.GetDispositionId(), err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	tag, err := transaction.Exec(ctx, insertDisposition,
 		recorded.GetDispositionId(), int32(recorded.GetSchemaVersion()), recorded.GetTenantId(),
 		recorded.GetVulnerabilityId(), recorded.GetAgentId(), recorded.GetPackageName(),
 		kind.String(), recorded.GetReason(), recorded.GetActor(),
@@ -64,12 +71,20 @@ func (d *Dispositions) Record(ctx context.Context, recorded *vulnerabilityv1.Dis
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%w: %s is not registered in %s", disposition.ErrUnregistered, recorded.GetAgentId(), recorded.GetTenantId())
 	}
+	draft.Target, draft.Tenant = recorded.GetDispositionId(), recorded.GetTenantId()
+	draft.Change = audit.Change{After: kind.String()}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return err
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return fmt.Errorf("commit disposition %s: %w", recorded.GetDispositionId(), err)
+	}
 	return nil
 }
 
 // Decided against the disposition as it was read and settled by the key: a
 // withdrawal that lost a race to another is told the disposition lapsed.
-func (d *Dispositions) Withdraw(ctx context.Context, id string, tenants []string, withdrawal disposition.Withdrawal) (*vulnerabilityv1.Disposition, error) {
+func (d *Dispositions) Withdraw(ctx context.Context, id string, tenants []string, withdrawal disposition.Withdrawal, draft audit.Draft) (*vulnerabilityv1.Disposition, error) {
 	if !disposition.ValidID(id) {
 		return nil, disposition.ErrUnknown
 	}
@@ -89,13 +104,28 @@ func (d *Dispositions) Withdraw(ctx context.Context, id string, tenants []string
 	if err != nil {
 		return nil, err
 	}
-	tag, err := d.store.pool.Exec(ctx, insertWithdrawal,
+	transaction, err := d.store.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin withdrawing disposition %s: %w", id, err)
+	}
+	defer func() { _ = transaction.Rollback(ctx) }()
+
+	tag, err := transaction.Exec(ctx, insertWithdrawal,
 		id, withdrawn.GetWithdrawnBy(), withdrawn.GetWithdrawnAt().AsTime().UTC(), withdrawn.GetWithdrawalReason())
 	if err != nil {
 		return nil, fmt.Errorf("record the withdrawal of disposition %s: %w", id, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil, fmt.Errorf("%w: %s was withdrawn by another request", disposition.ErrLapsed, id)
+	}
+	kind, _ := disposition.KindOf(withdrawn.GetKind())
+	draft.Target, draft.Tenant = id, withdrawn.GetTenantId()
+	draft.Change = audit.Change{Before: kind.String(), After: "withdrawn"}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit the withdrawal of disposition %s: %w", id, err)
 	}
 	return withdrawn, nil
 }

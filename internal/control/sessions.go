@@ -109,7 +109,7 @@ func (s *Sessions) Open(subject string, binding [sha256.Size]byte, now time.Time
 func (s *Sessions) Verify(token string, presented [sha256.Size]byte, now time.Time) (authz.Session, error) {
 	session, err := s.issuer.Verify(token, presented, now)
 	if err != nil {
-		return authz.Session{}, err
+		return session, err
 	}
 
 	s.mu.Lock()
@@ -117,7 +117,7 @@ func (s *Sessions) Verify(token string, presented [sha256.Size]byte, now time.Ti
 
 	held, ok := s.live[session.ID()]
 	if !ok || held.subject != session.Subject() {
-		return authz.Session{}, ErrRevoked
+		return session, ErrRevoked
 	}
 	return session, nil
 }

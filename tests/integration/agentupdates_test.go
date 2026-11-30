@@ -22,6 +22,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -182,7 +183,7 @@ func TestARootIsRecordedOnlyAsTheNextOfTheChainOnPostgresql(t *testing.T) {
 	)
 	for range 4 {
 		wins.Go(func() {
-			_, err := updates.PublishRoot(ctx, accepted)
+			_, err := updates.PublishRoot(ctx, accepted, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -219,24 +220,24 @@ func TestACatalogIsRecordedOnlyWithEveryPackageItNamesOnPostgresql(t *testing.T)
 	given := randomPackage(t)
 	catalog := authority.catalog(t, anchor, version, releaseFor("v0.2.0", given))
 
-	if _, err := updates.PublishCatalog(ctx, catalog); !errors.Is(err, agentupdate.ErrNoPackage) {
+	if _, err := updates.PublishCatalog(ctx, catalog, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); !errors.Is(err, agentupdate.ErrNoPackage) {
 		t.Fatalf("a catalog naming a package nobody gave was recorded: %v", err)
 	}
-	first, err := updates.PublishPackage(ctx, given)
+	first, err := updates.PublishPackage(ctx, given, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED))
 	if err != nil {
 		t.Fatalf("give the package: %v", err)
 	}
 	again := given
 	again.Record = proto.Clone(given.Record).(*updatev1.PublishedPackage)
 	again.Record.PublishedBy = "it-someone-else"
-	if second, err := updates.PublishPackage(ctx, again); err != nil || second.GetPublishedBy() != first.GetPublishedBy() {
+	if second, err := updates.PublishPackage(ctx, again, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil || second.GetPublishedBy() != first.GetPublishedBy() {
 		t.Fatalf("a package given twice was recorded as %v, %v", second, err)
 	}
 
-	if _, err := updates.PublishCatalog(ctx, catalog); err != nil {
+	if _, err := updates.PublishCatalog(ctx, catalog, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil {
 		t.Fatalf("record catalog %d: %v", version, err)
 	}
-	if _, err := updates.PublishCatalog(ctx, catalog); !errors.Is(err, agentupdate.ErrStale) {
+	if _, err := updates.PublishCatalog(ctx, catalog, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); !errors.Is(err, agentupdate.ErrStale) {
 		t.Fatalf("catalog %d was recorded twice: %v", version, err)
 	}
 	served, err := updates.Served(ctx, reader, 0)
@@ -256,7 +257,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNamesOnPostgresql
 	assigned, outsider := registeredIn(t, ctx, store, tenant), registeredIn(t, ctx, store, elsewhere)
 	stale, current, later := randomPackage(t), randomPackage(t), randomPackage(t)
 	for _, given := range []agentupdate.AcceptedPackage{stale, current, later} {
-		if _, err := updates.PublishPackage(ctx, given); err != nil {
+		if _, err := updates.PublishPackage(ctx, given, drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil {
 			t.Fatalf("give a package: %v", err)
 		}
 	}
@@ -265,7 +266,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNamesOnPostgresql
 		{releaseFor("v0.1.0", stale), releaseFor("v0.2.0", current)},
 		{releaseFor("v0.2.0", current), releaseFor("v0.3.0", later)},
 	} {
-		if _, err := updates.PublishCatalog(ctx, authority.catalog(t, authority.anchor(t, 1), version, named...)); err != nil {
+		if _, err := updates.PublishCatalog(ctx, authority.catalog(t, authority.anchor(t, 1), version, named...), drafted(auditv1.Event_ACTION_RELEASE_PUBLISHED)); err != nil {
 			t.Fatalf("record catalog %d: %v", version, err)
 		}
 		version++
@@ -276,7 +277,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNamesOnPostgresql
 		if err != nil {
 			t.Fatalf("accept the assignment: %v", err)
 		}
-		_, err = updates.Assign(ctx, accepted)
+		_, err = updates.Assign(ctx, accepted, drafted(auditv1.Event_ACTION_ROLLOUT_CHANGED))
 		return err
 	}
 	if err := assign("v0.4.0", assigned); !errors.Is(err, agentupdate.ErrUncataloged) {
@@ -321,7 +322,7 @@ func TestAnAssignedAgentIsHandedOnlyThePackagesTheNewestCatalogNamesOnPostgresql
 	}
 	if _, err := store.Agents().Move(ctx, assigned, []string{tenant}, agent.Move{
 		To: agent.Disabled, Note: "the machine is rebuilt", Actor: "it-admin", At: time.Now(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable the agent: %v", err)
 	}
 	if handed, err := updates.Package(ctx, assigned, later.Record.GetSha256()); err != nil || handed.State != agent.Disabled || handed.Content != nil {

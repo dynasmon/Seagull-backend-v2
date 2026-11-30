@@ -22,6 +22,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -44,7 +45,7 @@ func newStubPolicies(agents *stubAgents) *stubPolicies {
 	return &stubPolicies{agents: agents, held: map[string][]agentpolicy.Accepted{}}
 }
 
-func (s *stubPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted) (*policyv1.PublishedPolicy, error) {
+func (s *stubPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted, _ audit.Draft) (*policyv1.PublishedPolicy, error) {
 	if s.unreached != nil {
 		return nil, s.unreached
 	}
@@ -170,6 +171,7 @@ func policyListener(t *testing.T, h *harness, held *stubAgents, published *stubP
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: held, Admissions: &stubAdmissions{}, Policies: published, PolicySigners: signers,
@@ -188,6 +190,7 @@ func agentFacing(t *testing.T, held *stubAgents, published *stubPolicies, limite
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: published, PolicyLimiter: limiter,
 		Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		Metrics:         control.NewMetrics(metrics.New("control-api-agent-policies")),
@@ -405,7 +408,7 @@ func publish(t *testing.T, published *stubPolicies, envelope *policyv1.SignedPol
 	if err != nil {
 		t.Fatalf("accept the policy: %v", err)
 	}
-	if _, err := published.Publish(t.Context(), accepted); err != nil {
+	if _, err := published.Publish(t.Context(), accepted, audit.Draft{}); err != nil {
 		t.Fatalf("publish the policy: %v", err)
 	}
 	return accepted
@@ -416,7 +419,7 @@ func TestAnAgentIsHandedTheNewestPolicyNamingItAsItWasRecorded(t *testing.T) {
 	published := newStubPolicies(held)
 	publish(t, published, signedPolicy(t, 2, []string{"web-01"}, key), key)
 	newest := publish(t, published, signedPolicy(t, 3, []string{"web-01"}, key), key)
-	if _, err := held.Register(t.Context(), &agentv1.Registration{AgentId: "web-02", TenantId: "default"}, "dev-admin", time.Now()); err != nil {
+	if _, err := held.Register(t.Context(), &agentv1.Registration{AgentId: "web-02", TenantId: "default"}, "dev-admin", time.Now(), audit.Draft{}); err != nil {
 		t.Fatalf("register another agent: %v", err)
 	}
 	publish(t, published, signedPolicy(t, 4, []string{"web-02"}, key), key)
@@ -465,7 +468,7 @@ func TestAnAgentIsHandedNothingItShouldNotHave(t *testing.T) {
 	publish(t, published, signedPolicy(t, 1, []string{"web-01"}, key), key)
 	if _, err := held.Move(t.Context(), "web-01", []string{"default"}, agent.Move{
 		To: agent.Disabled, Note: "the machine is being rebuilt", Actor: "dev-admin", At: held.clock,
-	}); err != nil {
+	}, audit.Draft{}); err != nil {
 		t.Fatalf("disable the agent: %v", err)
 	}
 	refusedWith(t, ask(t, handler, "web-01", ""), http.StatusForbidden, control.CodeNotAdmitted)

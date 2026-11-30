@@ -16,6 +16,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
 )
 
@@ -59,7 +60,7 @@ func (s *Store) AgentPolicies() *AgentPolicies { return &AgentPolicies{store: s}
 // is compared with the revision the first recorded, and a tenant's revisions
 // increase in the order they were recorded rather than in the order they were
 // checked. Every agent the policy names is read inside the same transaction.
-func (p *AgentPolicies) Publish(ctx context.Context, accepted agentpolicy.Accepted) (*policyv1.PublishedPolicy, error) {
+func (p *AgentPolicies) Publish(ctx context.Context, accepted agentpolicy.Accepted, draft audit.Draft) (*policyv1.PublishedPolicy, error) {
 	record := accepted.Record
 	tenant := record.GetTenantId()
 
@@ -109,6 +110,11 @@ func (p *AgentPolicies) Publish(ctx context.Context, accepted agentpolicy.Accept
 	}
 	if _, err := transaction.Exec(ctx, insertAgentPolicyTargets, tenant, int64(record.GetRevision()), accepted.Targets); err != nil {
 		return nil, fmt.Errorf("record the agents revision %d of %s names: %w", record.GetRevision(), tenant, err)
+	}
+	draft.Target, draft.Tenant = record.GetPolicyId(), tenant
+	draft.Change = audit.Change{After: record.GetDigestSha256()}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit revision %d of %s: %w", record.GetRevision(), tenant, err)

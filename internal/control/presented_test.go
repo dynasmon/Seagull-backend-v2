@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -50,11 +51,11 @@ func renewedAgent(t *testing.T, renewedAt time.Time) *stubAgents {
 	t.Helper()
 	held := newStubAgents()
 	if _, err := held.Move(t.Context(), "web-01", []string{"default"}, agent.Move{Identity: firstLeaf.identity(), Actor: "dev-admin",
-		At: listenerClock.Add(-48 * time.Hour)}); err != nil {
+		At: listenerClock.Add(-48 * time.Hour)}, audit.Draft{}); err != nil {
 		t.Fatalf("bind the first certificate: %v", err)
 	}
 	if _, err := held.Renew(t.Context(), "web-01", agent.Move{Identity: secondLeaf.identity(), Actor: "web-01", At: renewedAt,
-		PresentedFingerprint: firstLeaf.fingerprint()}); err != nil {
+		PresentedFingerprint: firstLeaf.fingerprint()}, audit.Draft{}); err != nil {
 		t.Fatalf("renew: %v", err)
 	}
 	return held
@@ -65,6 +66,7 @@ func agentListening(t *testing.T, held *stubAgents) (http.Handler, *metrics.Regi
 	signing, bundle := testAuthority(t)
 	registry := metrics.New("control-api-presented")
 	handler, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: held, Policies: newStubPolicies(held), Authority: signing, TrustBundle: bundle, CertificateLife: time.Hour,
 		ReplacedTolerance: time.Minute, Now: func() time.Time { return listenerClock },
 		Metrics: control.NewMetrics(registry), Logger: slog.New(slog.DiscardHandler),
@@ -149,7 +151,7 @@ func TestTheAgentListenerServesTheCertificateInForceAsBefore(t *testing.T) {
 func TestAnAgentTheRegistryNoLongerAdmitsIsToldSoWhateverCertificateItPresents(t *testing.T) {
 	held := renewedAgent(t, listenerClock.Add(-10*time.Minute))
 	if _, err := held.Move(t.Context(), "web-01", []string{"default"}, agent.Move{To: agent.Disabled, Note: "copied", Actor: "dev-admin",
-		At: listenerClock.Add(-time.Minute)}); err != nil {
+		At: listenerClock.Add(-time.Minute)}, audit.Draft{}); err != nil {
 		t.Fatal(err)
 	}
 	handler, _ := agentListening(t, held)

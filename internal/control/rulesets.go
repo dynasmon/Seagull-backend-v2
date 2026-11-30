@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	rulesetv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/ruleset/v1"
 )
 
@@ -31,10 +34,10 @@ var ErrUnknownRuleset = errors.New("no ruleset was published under that id")
 type Rulesets interface {
 	Validate(documents []*rulesetv1.Document) *rulesetv1.ValidationResponse
 	Check(documents []*rulesetv1.Document) (*rulesetv1.ValidationResponse, *rulesetv1.CheckResponse)
-	Publish(ctx context.Context, request *rulesetv1.PublishRequest, by string, at time.Time) (*rulesetv1.PublishResponse, error)
+	Publish(ctx context.Context, request *rulesetv1.PublishRequest, by string, at time.Time, draft audit.Draft) (*rulesetv1.PublishResponse, error)
 	List() *rulesetv1.VersionList
 	Version(id string) (*rulesetv1.Version, bool)
-	Activate(ctx context.Context, id, note, by string, at time.Time) (*rulesetv1.ActivationResponse, error)
+	Activate(ctx context.Context, id, note, by string, at time.Time, draft audit.Draft) (*rulesetv1.ActivationResponse, error)
 }
 
 func (s *Server) validateRuleset() http.Handler {
@@ -91,9 +94,12 @@ func (s *Server) publishRuleset() http.Handler {
 			return
 		}
 
-		published, err := s.rulesets.Publish(r.Context(), &asked, caller.Subject, s.now())
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_RULESET_PUBLISHED, controlv1.Resource_RESOURCE_RULESETS, "", asked.GetNote())
+		published, err := s.rulesets.Publish(r.Context(), &asked, caller.Subject, at, draft)
 		if err != nil {
 			s.metrics.rulesetPublished("refused")
+			_ = s.trail.Failed(r.Context(), draft, CodePublishFailed)
 			s.unavailable(w, CodePublishFailed, err)
 			return
 		}
@@ -140,7 +146,9 @@ func (s *Server) activateRuleset() http.Handler {
 			return
 		}
 
-		activated, err := s.rulesets.Activate(r.Context(), r.PathValue("id"), asked.GetNote(), caller.Subject, s.now())
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_RULESET_ACTIVATED, controlv1.Resource_RESOURCE_RULESETS, r.PathValue("id"), asked.GetNote())
+		activated, err := s.rulesets.Activate(r.Context(), r.PathValue("id"), asked.GetNote(), caller.Subject, at, draft)
 		switch {
 		case errors.Is(err, ErrUnknownRuleset):
 			s.metrics.rulesetActivated("unknown")
@@ -148,6 +156,7 @@ func (s *Server) activateRuleset() http.Handler {
 			return
 		case err != nil:
 			s.metrics.rulesetActivated("refused")
+			_ = s.trail.Failed(r.Context(), draft, CodeActivationFailed)
 			s.unavailable(w, CodeActivationFailed, err)
 			return
 		}

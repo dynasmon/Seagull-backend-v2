@@ -20,6 +20,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 	incidentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/incident/v1"
@@ -186,7 +187,7 @@ func TestAReplayedCorrelationOpensNoSecondIncidentNorUndoesTriage(t *testing.T) 
 
 	opened(t, stories, told)
 	moved, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant},
-		incident.Move{To: incident.InInvestigation, Actor: "dev-responder", At: at.Add(time.Hour)})
+		incident.Move{To: incident.InInvestigation, Actor: "dev-responder", At: at.Add(time.Hour)}, drafted(auditv1.Event_ACTION_INCIDENT_MOVED))
 	if err != nil {
 		t.Fatalf("move: %v", err)
 	}
@@ -224,7 +225,7 @@ func TestWorkingAStoryLeavesEveryStageWhereTheEngineWroteIt(t *testing.T) {
 		{To: incident.Acknowledged, Actor: "dev-responder", At: at.Add(time.Hour)},
 		{To: incident.FalsePositive, Note: "one operator retrying", Actor: "dev-responder", At: at.Add(2 * time.Hour)},
 	} {
-		if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, step); err != nil {
+		if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, step, drafted(auditv1.Event_ACTION_INCIDENT_MOVED)); err != nil {
 			t.Fatalf("move to %s: %v", step.To, err)
 		}
 	}
@@ -259,10 +260,10 @@ func TestTwoPeopleMovingOneStoryAtOnceLeavesOneWinnerAndOneRefusal(t *testing.T)
 	first := incident.Move{To: incident.Acknowledged, Actor: "dev-responder", At: at.Add(time.Hour), Expected: 1}
 	second := incident.Move{To: incident.InInvestigation, Actor: "dev-admin", At: at.Add(time.Hour), Expected: 1}
 
-	if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, first); err != nil {
+	if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, first, drafted(auditv1.Event_ACTION_INCIDENT_MOVED)); err != nil {
 		t.Fatalf("the first move was refused: %v", err)
 	}
-	_, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, second)
+	_, err := stories.Move(context.Background(), told.GetIncidentId(), []string{tenant}, second, drafted(auditv1.Event_ACTION_INCIDENT_MOVED))
 	if !errors.Is(err, incident.ErrMoved) {
 		t.Fatalf("the second move was answered %v", err)
 	}
@@ -290,7 +291,7 @@ func TestAStoryIsNeverReadOutsideItsTenant(t *testing.T) {
 		t.Fatalf("another tenant read the trail: %v", err)
 	}
 	move := incident.Move{To: incident.Acknowledged, Actor: "somebody-else", At: at.Add(time.Hour)}
-	if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{theirs}, move); !errors.Is(err, incident.ErrUnknownIncident) {
+	if _, err := stories.Move(context.Background(), told.GetIncidentId(), []string{theirs}, move, drafted(auditv1.Event_ACTION_INCIDENT_MOVED)); !errors.Is(err, incident.ErrUnknownIncident) {
 		t.Fatalf("another tenant moved the story: %v", err)
 	}
 
@@ -364,7 +365,7 @@ func TestAListingOfStoriesAnswersTheQuestionAnOperatorActuallyAsks(t *testing.T)
 	opened(t, stories, trusted, doubted)
 
 	if _, err := stories.Move(context.Background(), doubted.GetIncidentId(), []string{tenant},
-		incident.Move{To: incident.Acknowledged, Actor: "dev-responder", At: at.Add(2 * time.Hour)}); err != nil {
+		incident.Move{To: incident.Acknowledged, Actor: "dev-responder", At: at.Add(2 * time.Hour)}, drafted(auditv1.Event_ACTION_INCIDENT_MOVED)); err != nil {
 		t.Fatalf("acknowledge: %v", err)
 	}
 

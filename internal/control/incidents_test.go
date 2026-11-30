@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/incident"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
@@ -87,7 +88,7 @@ func (s *stubIncidents) History(ctx context.Context, id string, tenants []string
 	return &incidentv1.History{IncidentId: id, Transitions: s.trail[id]}, nil
 }
 
-func (s *stubIncidents) Move(ctx context.Context, id string, tenants []string, asked incident.Move) (*incidentv1.Incident, error) {
+func (s *stubIncidents) Move(ctx context.Context, id string, tenants []string, asked incident.Move, _ audit.Draft) (*incidentv1.Incident, error) {
 	current, err := s.Incident(ctx, id, tenants)
 	if err != nil {
 		return nil, err

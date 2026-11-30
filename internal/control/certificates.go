@@ -8,6 +8,8 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/pki"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 const (
@@ -46,19 +48,21 @@ func (s *Server) issueCertificate() http.Handler {
 			return
 		}
 
+		at := s.now()
 		bound, err := s.agents.Move(r.Context(), id, caller.Grant.Tenants(), agent.Move{
 			Identity:  signed.Identity,
 			Note:      asked.GetNote(),
 			Actor:     caller.Subject,
-			At:        s.now(),
+			At:        at,
 			Expected:  asked.GetExpectedRevision(),
 			Authority: s.authority.Subject(),
-		})
+		}, s.drafted(r, caller, at, auditv1.Event_ACTION_AGENT_BOUND, controlv1.Resource_RESOURCE_AGENTS, id, asked.GetNote()))
 		if err != nil {
 			s.metrics.certificateIssued("refused")
 			s.refuseAgent(w, err)
 			return
 		}
+		s.trail.Recorded(auditv1.Event_ACTION_AGENT_BOUND, 1)
 		s.metrics.certificateIssued(agentState(bound))
 		s.announce(r.Context(), id)
 

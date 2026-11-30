@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/alert"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
@@ -143,7 +144,7 @@ func (s *Store) Page(ctx context.Context, asked *alertv1.Query, tenants []string
 // Read, decide and write in one transaction with the row held, so the state the
 // move was decided against is the state it is applied to. Without the lock two
 // analysts could each read `open` and both be allowed to close it.
-func (s *Store) Move(ctx context.Context, id string, tenants []string, asked alert.Move) (*alertv1.Alert, error) {
+func (s *Store) Move(ctx context.Context, id string, tenants []string, asked alert.Move, draft audit.Draft) (*alertv1.Alert, error) {
 	transaction, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin moving alert %s: %w", id, err)
@@ -182,6 +183,11 @@ func (s *Store) Move(ctx context.Context, id string, tenants []string, asked ale
 	}
 	if _, err := transaction.Exec(ctx, insertTransition, trail(line)...); err != nil {
 		return nil, fmt.Errorf("record the move of alert %s: %w", id, err)
+	}
+	draft.Target, draft.Tenant = moved.GetAlertId(), moved.GetTenantId()
+	draft.Change = audit.Change{Before: state(held[0].GetState()), After: state(moved.GetState())}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the move of alert %s: %w", id, err)

@@ -17,6 +17,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -50,7 +51,7 @@ func newStubRollouts(agents *stubAgents, updates *stubUpdates) *stubRollouts {
 	return &stubRollouts{agents: agents, updates: updates, held: map[string]*storedRollout{}}
 }
 
-func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout) (*updatev1.RolloutRecord, error) {
+func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRollout, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rollout := accepted.Rollout()
@@ -76,7 +77,7 @@ func (s *stubRollouts) Start(_ context.Context, accepted agentupdate.AcceptedRol
 	return accepted.Record, nil
 }
 
-func (s *stubRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange) (*updatev1.RolloutRecord, error) {
+func (s *stubRollouts) Change(_ context.Context, accepted agentupdate.AcceptedChange, _ audit.Draft) (*updatev1.RolloutRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, known := s.held[accepted.RolloutID]
@@ -160,7 +161,7 @@ func (s *stubRollouts) Reach(_ context.Context, held agentupdate.Held) (agentupd
 	return reach, nil
 }
 
-func (s *stubRollouts) Settle(_ context.Context, settled agentupdate.Settled) (bool, error) {
+func (s *stubRollouts) Settle(_ context.Context, settled agentupdate.Settled, _ audit.Draft) (bool, error) {
 	if s.settling != nil {
 		s.settling()
 	}
@@ -253,7 +254,7 @@ func newRolloutFleet(t *testing.T, h *harness, more int) *rolloutFleet {
 		if _, err := published.held.Register(context.Background(), &agentv1.Registration{
 			AgentId: fmt.Sprintf("web-%02d", index+2), TenantId: "default",
 			Platform: &agentv1.Platform{Os: "linux", Architecture: "amd64"},
-		}, "dev-admin", now); err != nil {
+		}, "dev-admin", now, audit.Draft{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,6 +283,7 @@ func rolloutListener(t *testing.T, h *harness, published publishedUpdates, rollo
 	t.Helper()
 	signing, bundle := testAuthority(t)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail: h.trail,
 		Guard: h.guard, Sessions: h.sessions, Registry: h.registry,
 		Rulesets: newStubRulesets(), Alerts: newStubAlerts(), Incidents: newStubIncidents(),
 		Agents: published.held, Admissions: &stubAdmissions{}, Policies: newStubPolicies(published.held),
@@ -300,6 +302,7 @@ func rolloutListener(t *testing.T, h *harness, published publishedUpdates, rollo
 func (f *rolloutFleet) evaluator(t *testing.T) *control.RolloutEvaluator {
 	t.Helper()
 	evaluator, err := control.NewRolloutEvaluator(control.RolloutEvaluatorOptions{
+		Trail:    audited(t),
 		Rollouts: f.rollouts, Updates: f.published.store, UpdateRoot: f.published.anchor, Reports: f.reports,
 		Metrics: control.NewMetrics(metrics.New("control-api-rollout-evaluator")), Logger: slog.New(slog.DiscardHandler),
 		Every: time.Minute, Now: func() time.Time { return f.clock },

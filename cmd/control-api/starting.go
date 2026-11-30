@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/rulefile"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ruleset"
 )
@@ -81,7 +82,7 @@ func (r rulesets) starting(ctx context.Context, tree fs.FS, at time.Time, logger
 	if !r.catalogue.Yields(version.ID()) {
 		return nil
 	}
-	activated, err := r.Activate(ctx, string(version.ID()), startingNote, ruleset.Installation, at)
+	activated, err := r.Activate(ctx, string(version.ID()), startingNote, ruleset.Installation, at, audit.Draft{})
 	if err != nil {
 		return fmt.Errorf("activate the rules this installation starts from: %w", err)
 	}

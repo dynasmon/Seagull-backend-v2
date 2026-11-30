@@ -144,6 +144,7 @@ func TestTheAgentListenerDescribesItselfOnlyToAnAgentTheRegistryAdmits(t *testin
 
 	signing, bundle := testAuthority(t)
 	limited, err := control.NewRenewalHandler(control.ServerOptions{
+		Trail:  audited(t),
 		Agents: newStubAgents(), Policies: newStubPolicies(newStubAgents()), Authority: signing, TrustBundle: bundle,
 		CertificateLife: 24 * time.Hour, DescriptorLimiter: ratelimit.NewLimiter(1.0/3600, 1, 16),
 		Metrics: control.NewMetrics(metrics.New("control-api-descriptor-test")), Logger: slog.New(slog.DiscardHandler),

@@ -18,6 +18,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
 )
@@ -43,7 +44,7 @@ func (p *publishedPolicies) tenantOf(id string) (string, agent.State, bool) {
 	return held.GetTenantId(), state, true
 }
 
-func (p *publishedPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted) (*policyv1.PublishedPolicy, error) {
+func (p *publishedPolicies) Publish(_ context.Context, accepted agentpolicy.Accepted, _ audit.Draft) (*policyv1.PublishedPolicy, error) {
 	tenant := accepted.Record.GetTenantId()
 	for _, id := range accepted.Targets {
 		if registered, _, known := p.tenantOf(id); !known || registered != tenant {

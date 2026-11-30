@@ -23,6 +23,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
 )
 
@@ -73,7 +74,7 @@ func (s policySigner) accepted(t *testing.T, tenant string, revision uint64, tar
 func registeredIn(t *testing.T, ctx context.Context, store *postgres.Store, tenant string) string {
 	t.Helper()
 	id := agentIdentifier(t)
-	if _, err := store.Agents().Register(ctx, &agentv1.Registration{AgentId: id, TenantId: tenant}, "it-admin", time.Now()); err != nil {
+	if _, err := store.Agents().Register(ctx, &agentv1.Registration{AgentId: id, TenantId: tenant}, "it-admin", time.Now(), drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register %s into %s: %v", id, tenant, err)
 	}
 	return id
@@ -99,7 +100,7 @@ func TestAnAgentIsHandedTheNewestRevisionOfItsTenantNamingItOnPostgresql(t *test
 		published[revision] = signer.accepted(t, tenant, revision, targets...)
 	}
 	for _, revision := range []uint64{1, 2, 3} {
-		if _, err := policies.Publish(ctx, published[revision]); err != nil {
+		if _, err := policies.Publish(ctx, published[revision], drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 			t.Fatalf("publish revision %d: %v", revision, err)
 		}
 	}
@@ -125,7 +126,7 @@ func TestAnAgentIsHandedTheNewestRevisionOfItsTenantNamingItOnPostgresql(t *test
 
 	if _, err := store.Agents().Move(ctx, first, []string{tenant}, agent.Move{
 		To: agent.Disabled, Note: "the machine is rebuilt", Actor: "it-admin", At: time.Now(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable %s: %v", first, err)
 	}
 	if served, err := policies.Served(ctx, first); err != nil || served.State != agent.Disabled {
@@ -144,15 +145,15 @@ func TestATenantsRevisionsOnlyIncreaseOnPostgresql(t *testing.T) {
 	tenant, elsewhere := isolated(t), isolated(t)
 	named, outsider := registeredIn(t, ctx, store, tenant), registeredIn(t, ctx, store, elsewhere)
 
-	if _, err := policies.Publish(ctx, signer.accepted(t, tenant, 5, named)); err != nil {
+	if _, err := policies.Publish(ctx, signer.accepted(t, tenant, 5, named), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 		t.Fatalf("publish revision 5: %v", err)
 	}
 	for _, revision := range []uint64{5, 4, 1} {
-		if _, err := policies.Publish(ctx, signer.accepted(t, tenant, revision, named)); !errors.Is(err, agentpolicy.ErrStale) {
+		if _, err := policies.Publish(ctx, signer.accepted(t, tenant, revision, named), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); !errors.Is(err, agentpolicy.ErrStale) {
 			t.Fatalf("revision %d after revision 5 was answered %v", revision, err)
 		}
 	}
-	if _, err := policies.Publish(ctx, signer.accepted(t, elsewhere, 1, outsider)); err != nil {
+	if _, err := policies.Publish(ctx, signer.accepted(t, elsewhere, 1, outsider), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 		t.Fatalf("another tenant's first revision was refused: %v", err)
 	}
 
@@ -165,7 +166,7 @@ func TestATenantsRevisionsOnlyIncreaseOnPostgresql(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			_, err := policies.Publish(ctx, signer.accepted(t, tenant, 6, named))
+			_, err := policies.Publish(ctx, signer.accepted(t, tenant, 6, named), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED))
 			mutex.Lock()
 			defer mutex.Unlock()
 			switch {
@@ -193,7 +194,7 @@ func TestAPolicyNamingAnAgentOutsideItsTenantRecordsNothingOnPostgresql(t *testi
 	tenant, elsewhere := isolated(t), isolated(t)
 	named, outsider := registeredIn(t, ctx, store, tenant), registeredIn(t, ctx, store, elsewhere)
 
-	_, err := policies.Publish(ctx, signer.accepted(t, tenant, 1, named, outsider, "it-nobody-registered"))
+	_, err := policies.Publish(ctx, signer.accepted(t, tenant, 1, named, outsider, "it-nobody-registered"), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED))
 	if !errors.Is(err, agentpolicy.ErrUnregistered) || !strings.Contains(err.Error(), outsider) || !strings.Contains(err.Error(), "it-nobody-registered") {
 		t.Fatalf("a policy naming agents outside its tenant was answered %v", err)
 	}
@@ -227,11 +228,11 @@ func TestPoliciesArePagedWithinTheScopeOnPostgresql(t *testing.T) {
 		if revision+1 == 3 {
 			third = accepted
 		}
-		if _, err := policies.Publish(ctx, accepted); err != nil {
+		if _, err := policies.Publish(ctx, accepted, drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 			t.Fatalf("publish revision %d: %v", revision+1, err)
 		}
 	}
-	if _, err := policies.Publish(ctx, signer.accepted(t, elsewhere, 1, outsider)); err != nil {
+	if _, err := policies.Publish(ctx, signer.accepted(t, elsewhere, 1, outsider), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 		t.Fatalf("publish into the other tenant: %v", err)
 	}
 

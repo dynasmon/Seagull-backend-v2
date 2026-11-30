@@ -8,8 +8,11 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 const (
@@ -26,12 +29,12 @@ const (
 // and every call carries the tenants the policy granted this caller rather than
 // a filter they supplied.
 type Agents interface {
-	Register(ctx context.Context, asked *agentv1.Registration, actor string, at time.Time) (*agentv1.Agent, error)
+	Register(ctx context.Context, asked *agentv1.Registration, actor string, at time.Time, draft audit.Draft) (*agentv1.Agent, error)
 	Page(ctx context.Context, asked *agentv1.Query, tenants []string) (*agentv1.Page, error)
 	Agent(ctx context.Context, id string, tenants []string) (*agentv1.Agent, error)
 	History(ctx context.Context, id string, tenants []string) (*agentv1.History, error)
-	Move(ctx context.Context, id string, tenants []string, asked agent.Move) (*agentv1.Agent, error)
-	Renew(ctx context.Context, id string, asked agent.Move) (*agentv1.Agent, error)
+	Move(ctx context.Context, id string, tenants []string, asked agent.Move, draft audit.Draft) (*agentv1.Agent, error)
+	Renew(ctx context.Context, id string, asked agent.Move, draft audit.Draft) (*agentv1.Agent, error)
 	Renewable(ctx context.Context, id string, asked agent.Move) error
 	State(ctx context.Context, id string) (agent.State, error)
 	Certificates(ctx context.Context, id string, tenants []string) (*agentv1.CertificateHistory, error)
@@ -59,21 +62,24 @@ func (s *Server) registerAgent() http.Handler {
 			return
 		}
 
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_AGENT_REGISTERED, controlv1.Resource_RESOURCE_AGENTS, asked.GetAgentId(), asked.GetNote())
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Agents, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"registering an agent into "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
 
-		registered, err := s.agents.Register(r.Context(), &asked, caller.Subject, s.now())
+		registered, err := s.agents.Register(r.Context(), &asked, caller.Subject, at, draft)
 		if err != nil {
 			s.metrics.agentMoved("refused")
 			s.refuseAgent(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		s.metrics.agentMoved(agentState(registered))
 		s.announce(r.Context(), registered.GetAgentId())
 
@@ -155,7 +161,7 @@ func (s *Server) transitionAgent() http.Handler {
 			Refuse(w, http.StatusUnprocessableEntity, CodeIllegalMove, "the request names no agent state to move to")
 			return
 		}
-		s.moveAgent(w, r, agent.Move{To: to, Note: asked.GetNote(), Expected: asked.GetExpectedRevision()})
+		s.moveAgent(w, r, auditv1.Event_ACTION_AGENT_MOVED, agent.Move{To: to, Note: asked.GetNote(), Expected: asked.GetExpectedRevision()})
 	})
 }
 
@@ -165,7 +171,7 @@ func (s *Server) bindAgentIdentity() http.Handler {
 		if !readWithin(w, r, &asked, MaxBodyBytes) {
 			return
 		}
-		s.moveAgent(w, r, agent.Move{
+		s.moveAgent(w, r, auditv1.Event_ACTION_AGENT_BOUND, agent.Move{
 			Identity: asked.GetIdentity(),
 			Note:     asked.GetNote(),
 			Expected: asked.GetExpectedRevision(),
@@ -176,7 +182,7 @@ func (s *Server) bindAgentIdentity() http.Handler {
 // The store decides the move under a held row and the log is written from what
 // it decided, so what the data plane is told is what was recorded and never what
 // a caller asked for.
-func (s *Server) moveAgent(w http.ResponseWriter, r *http.Request, asked agent.Move) {
+func (s *Server) moveAgent(w http.ResponseWriter, r *http.Request, action auditv1.Event_Action, asked agent.Move) {
 	caller, known := CallerFrom(r.Context())
 	if !known {
 		Refuse(w, http.StatusUnauthorized, CodeNoSession, "the request did not come through the guard")
@@ -185,13 +191,15 @@ func (s *Server) moveAgent(w http.ResponseWriter, r *http.Request, asked agent.M
 
 	asked.Actor = caller.Subject
 	asked.At = s.now()
+	draft := s.drafted(r, caller, asked.At, action, controlv1.Resource_RESOURCE_AGENTS, r.PathValue("id"), asked.Note)
 
-	moved, err := s.agents.Move(r.Context(), r.PathValue("id"), caller.Grant.Tenants(), asked)
+	moved, err := s.agents.Move(r.Context(), r.PathValue("id"), caller.Grant.Tenants(), asked, draft)
 	if err != nil {
 		s.metrics.agentMoved("refused")
 		s.refuseAgent(w, err)
 		return
 	}
+	s.trail.Recorded(action, 1)
 	s.metrics.agentMoved(agentState(moved))
 	s.announce(r.Context(), moved.GetAgentId())
 

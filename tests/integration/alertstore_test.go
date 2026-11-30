@@ -25,6 +25,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 )
@@ -207,7 +208,7 @@ func TestAReplayedDetectionDoesNotRaiseASecondAlertNorUndoTriage(t *testing.T) {
 
 	moved, err := store.Move(ctx, one.Alert.GetAlertId(), []string{tenant}, alert.Move{
 		To: alert.Acknowledged, Actor: "integration-responder", At: time.Now().UTC(),
-	})
+	}, drafted(auditv1.Event_ACTION_ALERT_MOVED))
 	if err != nil {
 		t.Fatalf("acknowledge: %v", err)
 	}
@@ -300,7 +301,7 @@ func TestTwoPeopleMovingOneAlertAtOnceLeavesOneWinnerAndOneRefusal(t *testing.T)
 			defer wait.Done()
 			_, err := store.Move(ctx, raised.GetAlertId(), []string{tenant}, alert.Move{
 				To: alert.Acknowledged, Actor: actor, At: time.Now().UTC(), Expected: 1,
-			})
+			}, drafted(auditv1.Event_ACTION_ALERT_MOVED))
 			mutex.Lock()
 			outcomes = append(outcomes, err)
 			mutex.Unlock()
@@ -342,7 +343,7 @@ func TestARefusedMoveLeavesNeitherAStateNorALineOfTrail(t *testing.T) {
 
 	if _, err := store.Move(ctx, raised.GetAlertId(), []string{tenant}, alert.Move{
 		To: alert.FalsePositive, Actor: "alice", At: time.Now().UTC(),
-	}); !errors.Is(err, alert.ErrNeedsReason) {
+	}, drafted(auditv1.Event_ACTION_ALERT_MOVED)); !errors.Is(err, alert.ErrNeedsReason) {
 		t.Fatalf("a false positive with no reason produced %v", err)
 	}
 
@@ -379,7 +380,7 @@ func TestAnAlertIsNeverReadOutsideItsTenant(t *testing.T) {
 	}
 	if _, err := store.Move(ctx, raised.GetAlertId(), []string{"somebody-else"}, alert.Move{
 		To: alert.Acknowledged, Actor: "mallory", At: time.Now().UTC(),
-	}); !errors.Is(err, alert.ErrUnknownAlert) {
+	}, drafted(auditv1.Event_ACTION_ALERT_MOVED)); !errors.Is(err, alert.ErrUnknownAlert) {
 		t.Fatalf("moving out of scope produced %v", err)
 	}
 
@@ -447,7 +448,7 @@ func TestAListingAnswersTheQuestionAnOperatorActuallyAsks(t *testing.T) {
 	recorded(t, store, mustConsider(t, high), mustConsider(t, medium))
 	if _, err := store.Move(ctx, high.GetAlertId(), []string{tenant}, alert.Move{
 		Assignee: alert.Assigning("integration-responder"), Actor: "integration-responder", At: at,
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_ALERT_MOVED)); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
 
@@ -645,7 +646,7 @@ func TestAClosedAlertIsNotReraisedInsideItsCooldown(t *testing.T) {
 
 	closed, err := store.Move(ctx, first.Alert.GetAlertId(), []string{tenant}, alert.Move{
 		To: alert.Resolved, Actor: "integration-responder", At: base,
-	})
+	}, drafted(auditv1.Event_ACTION_ALERT_MOVED))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/rulefile"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ruleset"
@@ -183,7 +184,7 @@ func TestAShippedRuleRepublishedAtItsRevisionAskingSomethingElseIsRefused(t *tes
 	recorded := len(written.records)
 
 	redefined := &rulesetv1.PublishRequest{Documents: []*rulesetv1.Document{{Name: "ssh.yml", Content: []byte(sessionOpened(1, "critical"))}}}
-	answer, err := administrator.Publish(context.Background(), redefined, "dev-engineer", published)
+	answer, err := administrator.Publish(context.Background(), redefined, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -196,7 +197,7 @@ func TestAShippedRuleRepublishedAtItsRevisionAskingSomethingElseIsRefused(t *tes
 	}
 
 	raised := &rulesetv1.PublishRequest{Documents: []*rulesetv1.Document{{Name: "ssh.yml", Content: []byte(sessionOpened(2, "critical"))}}}
-	answer, err = administrator.Publish(context.Background(), raised, "dev-engineer", published)
+	answer, err = administrator.Publish(context.Background(), raised, "dev-engineer", published, audit.Draft{})
 	if err != nil {
 		t.Fatalf("publish the next revision: %v", err)
 	}

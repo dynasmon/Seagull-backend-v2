@@ -13,8 +13,11 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
 
@@ -41,10 +44,10 @@ const (
 // platform holds no key of, and an agent verifies it again under its own.
 type AgentUpdates interface {
 	Roots(ctx context.Context, after uint64) ([][]byte, error)
-	PublishRoot(ctx context.Context, accepted agentupdate.AcceptedRoot) (*updatev1.PublishedRoot, error)
-	PublishPackage(ctx context.Context, accepted agentupdate.AcceptedPackage) (*updatev1.PublishedPackage, error)
-	PublishCatalog(ctx context.Context, accepted agentupdate.AcceptedCatalog) (*updatev1.PublishedCatalog, error)
-	Assign(ctx context.Context, accepted agentupdate.AcceptedAssignment) (*updatev1.Assigned, error)
+	PublishRoot(ctx context.Context, accepted agentupdate.AcceptedRoot, draft audit.Draft) (*updatev1.PublishedRoot, error)
+	PublishPackage(ctx context.Context, accepted agentupdate.AcceptedPackage, draft audit.Draft) (*updatev1.PublishedPackage, error)
+	PublishCatalog(ctx context.Context, accepted agentupdate.AcceptedCatalog, draft audit.Draft) (*updatev1.PublishedCatalog, error)
+	Assign(ctx context.Context, accepted agentupdate.AcceptedAssignment, draft audit.Draft) (*updatev1.Assigned, error)
 	Served(ctx context.Context, agentID string, after uint64) (agentupdate.Served, error)
 	Package(ctx context.Context, agentID string, digest []byte) (agentupdate.ServedPackage, error)
 }
@@ -94,15 +97,18 @@ func (s *Server) publishUpdateRoot() http.Handler {
 			s.refuseUpdate(w, err)
 			return
 		}
-		accepted, err := agentupdate.AcceptRoot(&asked, newest, caller.Subject, s.now())
+		at := s.now()
+		accepted, err := agentupdate.AcceptRoot(&asked, newest, caller.Subject, at)
 		if err == nil {
-			_, err = s.updates.PublishRoot(r.Context(), accepted)
+			_, err = s.updates.PublishRoot(r.Context(), accepted, s.drafted(r, caller, at,
+				auditv1.Event_ACTION_RELEASE_PUBLISHED, controlv1.Resource_RESOURCE_RELEASES, "", accepted.Record.GetNote()))
 		}
 		if err != nil {
 			s.metrics.updatePublished("root", "refused")
 			s.refuseUpdate(w, err)
 			return
 		}
+		s.trail.Recorded(auditv1.Event_ACTION_RELEASE_PUBLISHED, 1)
 		recorded := accepted.Record
 		s.metrics.updatePublished("root", "published")
 		s.logger.Info("agent_update_root_published",
@@ -135,17 +141,22 @@ func (s *Server) publishPackage() http.Handler {
 			Refuse(w, http.StatusRequestEntityTooLarge, "body_too_large", "the package is larger than a package may be")
 			return
 		}
-		accepted, err := agentupdate.AcceptPackage(content, caller.Subject, s.now())
+		at := s.now()
+		accepted, err := agentupdate.AcceptPackage(content, caller.Subject, at)
 		if err != nil {
 			s.metrics.updatePublished("package", "refused")
 			s.refuseUpdate(w, err)
 			return
 		}
-		recorded, err := s.updates.PublishPackage(r.Context(), accepted)
+		recorded, err := s.updates.PublishPackage(r.Context(), accepted, s.drafted(r, caller, at,
+			auditv1.Event_ACTION_RELEASE_PUBLISHED, controlv1.Resource_RESOURCE_RELEASES, "", ""))
 		if err != nil {
 			s.metrics.updatePublished("package", "refused")
 			s.refuseUpdate(w, err)
 			return
+		}
+		if recorded == accepted.Record {
+			s.trail.Recorded(auditv1.Event_ACTION_RELEASE_PUBLISHED, 1)
 		}
 		s.metrics.updatePublished("package", "published")
 		s.logger.Info("agent_package_published",
@@ -174,15 +185,18 @@ func (s *Server) publishUpdateCatalog() http.Handler {
 			s.refuseUpdate(w, err)
 			return
 		}
-		accepted, err := agentupdate.AcceptCatalog(&asked, newest, caller.Subject, s.now())
+		at := s.now()
+		accepted, err := agentupdate.AcceptCatalog(&asked, newest, caller.Subject, at)
 		if err == nil {
-			_, err = s.updates.PublishCatalog(r.Context(), accepted)
+			_, err = s.updates.PublishCatalog(r.Context(), accepted, s.drafted(r, caller, at,
+				auditv1.Event_ACTION_RELEASE_PUBLISHED, controlv1.Resource_RESOURCE_RELEASES, "", accepted.Record.GetNote()))
 		}
 		if err != nil {
 			s.metrics.updatePublished("catalog", "refused")
 			s.refuseUpdate(w, err)
 			return
 		}
+		s.trail.Recorded(auditv1.Event_ACTION_RELEASE_PUBLISHED, 1)
 		recorded := accepted.Record
 		s.metrics.updatePublished("catalog", "published")
 		s.logger.Info("agent_update_catalog_published",
@@ -208,26 +222,30 @@ func (s *Server) assignRelease() http.Handler {
 		if !readWithin(w, r, &asked, MaxAssignmentBodyBytes) {
 			return
 		}
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_ROLLOUT_CHANGED, controlv1.Resource_RESOURCE_AGENTS, "", "")
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Agents, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"assigning a release to agents of "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
 		if !s.updatesConfigured(w, "assignment") {
 			return
 		}
-		accepted, err := agentupdate.AcceptAssignment(&asked, caller.Subject, s.now())
+		accepted, err := agentupdate.AcceptAssignment(&asked, caller.Subject, at)
 		if err == nil {
-			_, err = s.updates.Assign(r.Context(), accepted)
+			draft.Reason = accepted.Record.GetNote()
+			_, err = s.updates.Assign(r.Context(), accepted, draft)
 		}
 		if err != nil {
 			s.metrics.updatePublished("assignment", "refused")
 			s.refuseUpdate(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		recorded := accepted.Record
 		s.metrics.updatePublished("assignment", "published")
 		s.logger.Info("agent_release_assigned",

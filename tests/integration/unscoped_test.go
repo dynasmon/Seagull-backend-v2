@@ -14,6 +14,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/incident"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
 	alertv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/alert/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	incidentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/incident/v1"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
@@ -34,7 +35,7 @@ func TestACallerNamingNoTenantReachesNoRecordOnPostgresql(t *testing.T) {
 	recorded(t, store, mustConsider(t, raised))
 	told := openedFrom(t, tenant, tenant+"-story", at, 0)
 	opened(t, store.Incidents(), told)
-	if _, err := store.AgentPolicies().Publish(ctx, newPolicySigner(t).accepted(t, tenant, 1, agentID)); err != nil {
+	if _, err := store.AgentPolicies().Publish(ctx, newPolicySigner(t).accepted(t, tenant, 1, agentID), drafted(auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED)); err != nil {
 		t.Fatalf("publish a policy: %v", err)
 	}
 
@@ -44,7 +45,7 @@ func TestACallerNamingNoTenantReachesNoRecordOnPostgresql(t *testing.T) {
 		}
 		if _, err := store.Agents().Move(ctx, agentID, nobody, agent.Move{
 			To: agent.Decommissioned, Actor: "nobody", At: at,
-		}); !errors.Is(err, agent.ErrUnknown) {
+		}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); !errors.Is(err, agent.ErrUnknown) {
 			t.Errorf("%s retired an agent: %v", name, err)
 		}
 		if page, err := store.Agents().Page(ctx, &agentv1.Query{}, nobody); err != nil || len(page.GetAgents()) != 0 {
@@ -56,7 +57,7 @@ func TestACallerNamingNoTenantReachesNoRecordOnPostgresql(t *testing.T) {
 		}
 		if _, err := store.Move(ctx, raised.GetAlertId(), nobody, alert.Move{
 			To: alert.Acknowledged, Actor: "nobody", At: at,
-		}); !errors.Is(err, alert.ErrUnknownAlert) {
+		}, drafted(auditv1.Event_ACTION_ALERT_MOVED)); !errors.Is(err, alert.ErrUnknownAlert) {
 			t.Errorf("%s moved an alert: %v", name, err)
 		}
 		if page, err := store.Page(ctx, &alertv1.Query{}, nobody); err != nil || len(page.GetAlerts()) != 0 {

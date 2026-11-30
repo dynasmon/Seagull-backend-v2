@@ -10,6 +10,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 )
 
 // Renewal replaces which certificate the registry holds, and the one it replaced
@@ -25,14 +26,14 @@ func TestARenewedCertificateSupersedesTheOneItReplacedOnPostgresql(t *testing.T)
 
 	agentID := agentIdentifier(t)
 	at := time.Now().UTC().Truncate(time.Millisecond)
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 
 	first := certificateFor(t, agentID, at)
 	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		Identity: first, Actor: "it-admin", At: at, Authority: "Integration Agent CA",
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("bind the first certificate: %v", err)
 	}
 
@@ -40,7 +41,7 @@ func TestARenewedCertificateSupersedesTheOneItReplacedOnPostgresql(t *testing.T)
 	if _, err := registry.Renew(ctx, agentID, agent.Move{
 		Identity: second, Actor: agentID, At: at.Add(time.Hour), Authority: "Integration Agent CA",
 		PresentedFingerprint: first.GetFingerprintSha256(),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_RENEWED)); err != nil {
 		t.Fatalf("renew: %v", err)
 	}
 
@@ -89,11 +90,11 @@ func TestARenewalWhoseAnswerWasLostIsAnsweredWhenAskedAgainOnPostgresql(t *testi
 
 	agentID := agentIdentifier(t)
 	at := time.Now().UTC().Truncate(time.Millisecond)
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	first := certificateFor(t, agentID, at)
-	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: first, Actor: "it-admin", At: at}); err != nil {
+	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{Identity: first, Actor: "it-admin", At: at}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("bind the first certificate: %v", err)
 	}
 
@@ -102,7 +103,7 @@ func TestARenewalWhoseAnswerWasLostIsAnsweredWhenAskedAgainOnPostgresql(t *testi
 		_, err := registry.Renew(ctx, agentID, agent.Move{
 			Identity: identity, Actor: agentID, At: at.Add(after),
 			PresentedFingerprint: first.GetFingerprintSha256(), Request: asked,
-		})
+		}, drafted(auditv1.Event_ACTION_AGENT_RENEWED))
 		return err
 	}
 	if err := renew(certificateFor(t, agentID, at.Add(time.Hour)), request, time.Hour); err != nil {
@@ -146,23 +147,23 @@ func TestAnAgentThePlatformStoppedHonouringDoesNotRenewOnPostgresql(t *testing.T
 
 	agentID := agentIdentifier(t)
 	at := time.Now().UTC().Truncate(time.Millisecond)
-	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at); err != nil {
+	if _, err := registry.Register(ctx, &agentv1.Registration{AgentId: agentID, TenantId: "default"}, "it-admin", at, drafted(auditv1.Event_ACTION_AGENT_REGISTERED)); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		Identity: certificateFor(t, agentID, at), Actor: "it-admin", At: at,
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("bind: %v", err)
 	}
 	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		To: agent.Disabled, Note: "the machine is being rebuilt", Actor: "it-admin", At: at,
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 
 	_, err := registry.Renew(ctx, agentID, agent.Move{
 		Identity: certificateFor(t, agentID, at.Add(time.Hour)), Actor: agentID, At: at.Add(time.Hour),
-	})
+	}, drafted(auditv1.Event_ACTION_AGENT_RENEWED))
 	if !errors.Is(err, agent.ErrIllegalMove) {
 		t.Fatalf("a disabled agent renewing was answered with %v", err)
 	}
@@ -171,7 +172,7 @@ func TestAnAgentThePlatformStoppedHonouringDoesNotRenewOnPostgresql(t *testing.T
 	// that lost its key comes back, and it stays disabled until somebody says so.
 	if _, err := registry.Move(ctx, agentID, []string{"default"}, agent.Move{
 		Identity: certificateFor(t, agentID, at.Add(time.Hour)), Actor: "it-admin", At: at.Add(time.Hour),
-	}); err != nil {
+	}, drafted(auditv1.Event_ACTION_AGENT_MOVED)); err != nil {
 		t.Fatalf("re-issue to a disabled agent: %v", err)
 	}
 	held, err := registry.Agent(ctx, agentID, []string{"default"})

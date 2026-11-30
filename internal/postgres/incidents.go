@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/incident"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
@@ -197,7 +198,7 @@ func (i *Incidents) Page(ctx context.Context, asked *incidentv1.Query, tenants [
 // move was decided against is the state it is applied to. The story itself is
 // never in the update: an operator moves the incident and what it is made of
 // stays exactly as the analysis engine wrote it.
-func (i *Incidents) Move(ctx context.Context, id string, tenants []string, asked incident.Move) (*incidentv1.Incident, error) {
+func (i *Incidents) Move(ctx context.Context, id string, tenants []string, asked incident.Move, draft audit.Draft) (*incidentv1.Incident, error) {
 	transaction, err := i.store.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin moving incident %s: %w", id, err)
@@ -236,6 +237,11 @@ func (i *Incidents) Move(ctx context.Context, id string, tenants []string, asked
 	}
 	if _, err := transaction.Exec(ctx, insertIncidentTransition, incidentTrail(line)...); err != nil {
 		return nil, fmt.Errorf("record the move of incident %s: %w", id, err)
+	}
+	draft.Target, draft.Tenant = moved.GetIncidentId(), moved.GetTenantId()
+	draft.Change = audit.Change{Before: incidentState(held[0].GetState()), After: incidentState(moved.GetState())}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the move of incident %s: %w", id, err)

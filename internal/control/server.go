@@ -52,6 +52,7 @@ type ServerOptions struct {
 	DescriptorLimiter *ratelimit.Limiter
 	Rollouts          AgentRollouts
 	Dispositions      Dispositions
+	Trail             *Trail
 	Metrics           *Metrics
 	Instrumentation   *httpx.Instrumentation
 	Logger            *slog.Logger
@@ -96,6 +97,7 @@ type Server struct {
 	rollouts     AgentRollouts
 
 	dispositions Dispositions
+	trail        *Trail
 }
 
 type route struct {
@@ -148,6 +150,8 @@ func newServer(options ServerOptions) (*Server, error) {
 		return nil, errors.New("the control listener needs metrics")
 	case options.Instrumentation == nil:
 		return nil, errors.New("the control listener shares the process http instrumentation")
+	case options.Trail == nil:
+		return nil, errors.New("the control listener records what it decides and needs an audit trail to record it in")
 	}
 	if options.TrustBundle == nil {
 		return nil, errors.New("the control listener tells an agent what to trust and needs a bundle to read")
@@ -203,6 +207,7 @@ func newServer(options ServerOptions) (*Server, error) {
 		rollouts:     options.Rollouts,
 
 		dispositions: options.Dispositions,
+		trail:        options.Trail,
 	}, nil
 }
 

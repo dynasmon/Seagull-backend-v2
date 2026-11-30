@@ -15,6 +15,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
 )
 
@@ -44,7 +45,7 @@ ON CONFLICT (agent_id, revision) DO NOTHING`
 
 // Registering an agent and the first line of its trail are one transaction, so
 // a registry row can never exist with nothing saying who created it.
-func (a *Agents) Register(ctx context.Context, asked *agentv1.Registration, actor string, at time.Time) (*agentv1.Agent, error) {
+func (a *Agents) Register(ctx context.Context, asked *agentv1.Registration, actor string, at time.Time, draft audit.Draft) (*agentv1.Agent, error) {
 	registered, line, err := agent.Register(asked, actor, at)
 	if err != nil {
 		return nil, err
@@ -64,6 +65,11 @@ func (a *Agents) Register(ctx context.Context, asked *agentv1.Registration, acto
 	}
 	if _, err := transaction.Exec(ctx, insertAgentTransition, agentTrail(line)...); err != nil {
 		return nil, fmt.Errorf("record the registration of agent %s: %w", registered.GetAgentId(), err)
+	}
+	draft.Target, draft.Tenant = registered.GetAgentId(), registered.GetTenantId()
+	draft.Change = audit.Change{After: agentState(registered.GetState())}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit the registration of agent %s: %w", registered.GetAgentId(), err)
@@ -271,8 +277,8 @@ func (a *Agents) Page(ctx context.Context, asked *agentv1.Query, tenants []strin
 // Read, decide and write in one transaction with the row held, so the state the
 // move was decided against is the state it is applied to. Without the lock two
 // operators could each read `active` and both be allowed to revoke it.
-func (a *Agents) Move(ctx context.Context, id string, tenants []string, asked agent.Move) (*agentv1.Agent, error) {
-	return a.move(ctx, id, asked,
+func (a *Agents) Move(ctx context.Context, id string, tenants []string, asked agent.Move, draft audit.Draft) (*agentv1.Agent, error) {
+	return a.move(ctx, id, asked, draft,
 		"SELECT "+agentColumns+" FROM agents WHERE agent_id = $1 AND tenant_id = ANY($2) FOR UPDATE",
 		[]any{id, tenants})
 }
@@ -281,13 +287,13 @@ func (a *Agents) Move(ctx context.Context, id string, tenants []string, asked ag
 // connection proved which agent it is, and an agent belongs to one tenant it did
 // not choose. Whether the platform still signs for it is decided by agent.Apply
 // under the held row.
-func (a *Agents) Renew(ctx context.Context, id string, asked agent.Move) (*agentv1.Agent, error) {
+func (a *Agents) Renew(ctx context.Context, id string, asked agent.Move, draft audit.Draft) (*agentv1.Agent, error) {
 	asked.Renewal = true
-	return a.move(ctx, id, asked,
+	return a.move(ctx, id, asked, draft,
 		"SELECT "+agentColumns+" FROM agents WHERE agent_id = $1 FOR UPDATE", []any{id})
 }
 
-func (a *Agents) move(ctx context.Context, id string, asked agent.Move, query string, arguments []any) (*agentv1.Agent, error) {
+func (a *Agents) move(ctx context.Context, id string, asked agent.Move, draft audit.Draft, query string, arguments []any) (*agentv1.Agent, error) {
 	transaction, err := a.store.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin moving agent %s: %w", id, err)
@@ -355,6 +361,17 @@ func (a *Agents) move(ctx context.Context, id string, asked agent.Move, query st
 		}
 	}
 	if err := replacedEnded(ctx, transaction, held[0], moved, asked.At); err != nil {
+		return nil, err
+	}
+	draft.Target, draft.Tenant = moved.GetAgentId(), moved.GetTenantId()
+	draft.Change = audit.Change{Before: agentState(held[0].GetState()), After: agentState(moved.GetState())}
+	if asked.Identity != nil || asked.Renewal {
+		draft.Change = audit.Change{
+			Before: held[0].GetIdentity().GetFingerprintSha256(),
+			After:  moved.GetIdentity().GetFingerprintSha256(),
+		}
+	}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
 		return nil, err
 	}
 	if err := transaction.Commit(ctx); err != nil {

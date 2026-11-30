@@ -12,8 +12,11 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentidentity"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/httpx"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	policyv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/policy/v1"
 )
 
@@ -30,7 +33,7 @@ const (
 // what is stored was verified against keys the platform holds only the public
 // half of, and an agent verifies it again against its own.
 type AgentPolicies interface {
-	Publish(ctx context.Context, accepted agentpolicy.Accepted) (*policyv1.PublishedPolicy, error)
+	Publish(ctx context.Context, accepted agentpolicy.Accepted, draft audit.Draft) (*policyv1.PublishedPolicy, error)
 	Page(ctx context.Context, asked *policyv1.Query, tenants []string) (*policyv1.Page, error)
 	Policy(ctx context.Context, tenant string, revision uint64, tenants []string) (*policyv1.PublishedPolicy, error)
 	Served(ctx context.Context, agentID string) (agentpolicy.Served, error)
@@ -49,11 +52,13 @@ func (s *Server) publishPolicy() http.Handler {
 			return
 		}
 
+		at := s.now()
+		draft := s.drafted(r, caller, at, auditv1.Event_ACTION_AGENT_POLICY_PUBLISHED, controlv1.Resource_RESOURCE_AGENTS, "", "")
 		decision := caller.Grant.DecideWithin(
 			authz.Permission{Resource: authz.Agents, Action: authz.Write}, asked.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeForbidden,
+			s.deny(w, r, caller, draft, asked.GetTenantId(), http.StatusForbidden, CodeForbidden,
 				"publishing an agent policy into "+asked.GetTenantId()+" needs "+decision.Permission.String()+" there")
 			return
 		}
@@ -70,18 +75,20 @@ func (s *Server) publishPolicy() http.Handler {
 			return
 		}
 
-		accepted, err := agentpolicy.Accept(&asked, signers, caller.Subject, s.now())
+		accepted, err := agentpolicy.Accept(&asked, signers, caller.Subject, at)
 		if err != nil {
 			s.metrics.policyPublished("refused")
 			s.refusePolicy(w, err)
 			return
 		}
-		recorded, err := s.policies.Publish(r.Context(), accepted)
+		draft.Reason = accepted.Record.GetNote()
+		recorded, err := s.policies.Publish(r.Context(), accepted, draft)
 		if err != nil {
 			s.metrics.policyPublished("refused")
 			s.refusePolicy(w, err)
 			return
 		}
+		s.trail.Recorded(draft.Action, 1)
 		s.metrics.policyPublished("published")
 		s.logger.Info("agent_policy_published",
 			slog.String("tenant_id", recorded.GetTenantId()),

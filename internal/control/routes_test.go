@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/devpki"
@@ -78,6 +79,7 @@ func listenerRegistering(
 	postures, _ := seen.(control.Postures)
 	found, _ := seen.(control.Findings)
 	handler, err := control.NewHandler(control.ServerOptions{
+		Trail:           h.trail,
 		Guard:           h.guard,
 		Sessions:        h.sessions,
 		Registry:        h.registry,
@@ -147,7 +149,7 @@ func (s *stubRulesets) Check([]*rulesetv1.Document) (*rulesetv1.ValidationRespon
 	return s.validation(), &rulesetv1.CheckResponse{Held: s.held, Rules: 2, Cases: 3}
 }
 
-func (s *stubRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time) (*rulesetv1.PublishResponse, error) {
+func (s *stubRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time, _ audit.Draft) (*rulesetv1.PublishResponse, error) {
 	if s.unreached != nil {
 		return nil, s.unreached
 	}
@@ -175,7 +177,7 @@ func (s *stubRulesets) Version(id string) (*rulesetv1.Version, bool) {
 	return version, published
 }
 
-func (s *stubRulesets) Activate(_ context.Context, id, _, by string, _ time.Time) (*rulesetv1.ActivationResponse, error) {
+func (s *stubRulesets) Activate(_ context.Context, id, _, by string, _ time.Time, _ audit.Draft) (*rulesetv1.ActivationResponse, error) {
 	if _, published := s.versions[id]; !published {
 		return nil, control.ErrUnknownRuleset
 	}

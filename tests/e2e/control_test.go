@@ -19,6 +19,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentstatus"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	"github.com/dynasmon/Seagull-backend-v2/internal/devpki"
@@ -150,6 +151,7 @@ type controlPlane struct {
 	updates        *publishedUpdates
 	rollouts       *startedRollouts
 	reported       *reportedStatus
+	audited        *auditedTopic
 	stopped        chan error
 }
 
@@ -223,10 +225,19 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		t.Fatalf("build a session store: %v", err)
 	}
 
+	audited := &auditedTopic{}
+	trail, err := control.NewTrail(control.TrailOptions{
+		Outbox: &keptOutbox{}, Topic: audited, Metrics: instruments, Logger: platform.Logger(),
+		Every: 50 * time.Millisecond, Batch: 100,
+	})
+	if err != nil {
+		t.Fatalf("build the audit trail: %v", err)
+	}
 	guard, err := control.NewGuard(control.GuardOptions{
 		Sessions: sessions,
 		Registry: registry,
 		Limiter:  limiter,
+		Trail:    trail,
 		Metrics:  instruments,
 		Logger:   platform.Logger(),
 	})
@@ -270,6 +281,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		UpdateRoot:        anchor,
 		Rollouts:          rollouts,
 		Dispositions:      newKeptDispositions(),
+		Trail:             trail,
 		Metrics:           instruments,
 		Instrumentation:   platform.HTTP(),
 		Logger:            platform.Logger(),
@@ -288,7 +300,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		t.Fatalf("build the renewal listener: %v", err)
 	}
 	evaluator, err := control.NewRolloutEvaluator(control.RolloutEvaluatorOptions{
-		Rollouts: rollouts, Updates: updates, UpdateRoot: anchor, Reports: reported,
+		Rollouts: rollouts, Updates: updates, UpdateRoot: anchor, Reports: reported, Trail: trail,
 		Metrics: instruments, Logger: platform.Logger(), Every: 50 * time.Millisecond,
 	})
 	if err != nil {
@@ -297,6 +309,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	platform.Add(listener)
 	platform.Add(renewals)
 	platform.Add(evaluator)
+	platform.Add(trail)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	running := &controlPlane{
@@ -314,6 +327,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		updates:        updates,
 		rollouts:       rollouts,
 		reported:       reported,
+		audited:        audited,
 		stopped:        make(chan error, 1),
 	}
 	go func() { running.stopped <- platform.Run(ctx) }()
@@ -536,7 +550,7 @@ func (r *recordingRulesets) Check([]*rulesetv1.Document) (*rulesetv1.ValidationR
 	return r.Validate(nil), &rulesetv1.CheckResponse{Held: true, Rules: 1, Cases: 1}
 }
 
-func (r *recordingRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time) (*rulesetv1.PublishResponse, error) {
+func (r *recordingRulesets) Publish(_ context.Context, _ *rulesetv1.PublishRequest, by string, _ time.Time, _ audit.Draft) (*rulesetv1.PublishResponse, error) {
 	r.published = append(r.published, by)
 	return &rulesetv1.PublishResponse{RulesetId: "e2e01", Published: true, Validation: r.Validate(nil)}, nil
 }
@@ -552,7 +566,7 @@ func (r *recordingRulesets) Version(id string) (*rulesetv1.Version, bool) {
 	return &rulesetv1.Version{Id: id}, true
 }
 
-func (r *recordingRulesets) Activate(_ context.Context, id, _, by string, _ time.Time) (*rulesetv1.ActivationResponse, error) {
+func (r *recordingRulesets) Activate(_ context.Context, id, _, by string, _ time.Time, _ audit.Draft) (*rulesetv1.ActivationResponse, error) {
 	if id != "e2e01" {
 		return nil, control.ErrUnknownRuleset
 	}

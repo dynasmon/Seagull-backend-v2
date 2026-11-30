@@ -5,8 +5,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/incident"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 	incidentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/incident/v1"
 )
 
@@ -26,7 +29,7 @@ type Incidents interface {
 	Page(ctx context.Context, asked *incidentv1.Query, tenants []string) (*incidentv1.Page, error)
 	Incident(ctx context.Context, id string, tenants []string) (*incidentv1.Incident, error)
 	History(ctx context.Context, id string, tenants []string) (*incidentv1.History, error)
-	Move(ctx context.Context, id string, tenants []string, asked incident.Move) (*incidentv1.Incident, error)
+	Move(ctx context.Context, id string, tenants []string, asked incident.Move, draft audit.Draft) (*incidentv1.Incident, error)
 }
 
 func (s *Server) searchIncidents() http.Handler {
@@ -141,28 +144,30 @@ func (s *Server) moveIncident(w http.ResponseWriter, r *http.Request, asked inci
 		return
 	}
 
+	asked.Actor = caller.Subject
+	asked.At = s.now()
+	draft := s.drafted(r, caller, asked.At, auditv1.Event_ACTION_INCIDENT_MOVED, controlv1.Resource_RESOURCE_INCIDENTS, id, asked.Note)
 	if holder := held.GetAssignee(); holder != "" && holder != caller.Subject {
 		decision := caller.Grant.DecideWithin(authz.Permission{Resource: authz.Incidents, Action: authz.Delete}, held.GetTenantId())
 		s.metrics.decided(decision)
 		if !decision.Allowed() {
-			Refuse(w, http.StatusForbidden, CodeStoryHeldByAnother,
+			s.deny(w, r, caller, draft, held.GetTenantId(), http.StatusForbidden, CodeStoryHeldByAnother,
 				"this incident is held by "+holder+" and acting on it needs "+decision.Permission.String())
 			return
 		}
 	}
 
-	asked.Actor = caller.Subject
-	asked.At = s.now()
 	if asked.Expected == 0 {
 		asked.Expected = held.GetRevision()
 	}
 
-	moved, err := s.incidents.Move(r.Context(), id, tenants, asked)
+	moved, err := s.incidents.Move(r.Context(), id, tenants, asked, draft)
 	if err != nil {
 		s.metrics.incidentMoved("refused")
 		s.refuseIncident(w, err)
 		return
 	}
+	s.trail.Recorded(draft.Action, 1)
 	s.metrics.incidentMoved(storyState(moved))
 	respond(w, http.StatusOK, moved)
 }

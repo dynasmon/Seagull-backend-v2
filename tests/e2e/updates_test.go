@@ -23,6 +23,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/control"
 	updatev1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/update/v1"
 )
@@ -68,7 +69,7 @@ func (p *publishedUpdates) Roots(_ context.Context, after uint64) ([][]byte, err
 	return served, nil
 }
 
-func (p *publishedUpdates) PublishRoot(_ context.Context, accepted agentupdate.AcceptedRoot) (*updatev1.PublishedRoot, error) {
+func (p *publishedUpdates) PublishRoot(_ context.Context, accepted agentupdate.AcceptedRoot, _ audit.Draft) (*updatev1.PublishedRoot, error) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	if len(p.roots) > 0 && p.roots[len(p.roots)-1].Root.Version() >= accepted.Root.Version() {
@@ -78,14 +79,14 @@ func (p *publishedUpdates) PublishRoot(_ context.Context, accepted agentupdate.A
 	return accepted.Record, nil
 }
 
-func (p *publishedUpdates) PublishPackage(_ context.Context, accepted agentupdate.AcceptedPackage) (*updatev1.PublishedPackage, error) {
+func (p *publishedUpdates) PublishPackage(_ context.Context, accepted agentupdate.AcceptedPackage, _ audit.Draft) (*updatev1.PublishedPackage, error) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	p.packages[hex.EncodeToString(accepted.Record.GetSha256())] = accepted.Content
 	return accepted.Record, nil
 }
 
-func (p *publishedUpdates) PublishCatalog(_ context.Context, accepted agentupdate.AcceptedCatalog) (*updatev1.PublishedCatalog, error) {
+func (p *publishedUpdates) PublishCatalog(_ context.Context, accepted agentupdate.AcceptedCatalog, _ audit.Draft) (*updatev1.PublishedCatalog, error) {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	if len(p.catalogs) > 0 && p.catalogs[len(p.catalogs)-1].Catalog.Version() >= accepted.Catalog.Version() {
@@ -107,7 +108,7 @@ func (p *publishedUpdates) newest() *agentupdate.Catalog {
 	return p.catalogs[len(p.catalogs)-1].Catalog
 }
 
-func (p *publishedUpdates) Assign(_ context.Context, accepted agentupdate.AcceptedAssignment) (*updatev1.Assigned, error) {
+func (p *publishedUpdates) Assign(_ context.Context, accepted agentupdate.AcceptedAssignment, _ audit.Draft) (*updatev1.Assigned, error) {
 	for _, id := range accepted.AgentIDs {
 		if tenant, _, known := p.state(id); !known || tenant != accepted.TenantID {
 			return nil, fmt.Errorf("%w: %s", agentupdate.ErrUnregistered, id)

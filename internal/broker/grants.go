@@ -28,6 +28,7 @@ const (
 	FindingWriter        Component = "finding-writer"
 	VulnerabilityMatcher Component = "vulnerability-matcher"
 	AuditWriter          Component = "audit-writer"
+	QueryAPI             Component = "query-api"
 )
 
 func (c Component) Principal() string { return "User:" + string(c) }
@@ -68,6 +69,7 @@ func (t Topology) Grants() []Grant {
 			Observes:  []Component{InventoryProjector, AdvisoryWriter, FindingWriter},
 		},
 		{Component: AuditWriter, Writes: []Topic{t.AuditQuarantine}, Consumes: []Topic{t.Audit}},
+		{Component: QueryAPI, Writes: []Topic{t.Audit}},
 	}
 }
 

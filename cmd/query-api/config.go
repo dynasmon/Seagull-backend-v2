@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/clickhouse"
 	"github.com/dynasmon/Seagull-backend-v2/internal/hunt"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
@@ -38,6 +39,11 @@ type configuration struct {
 	limits    hunt.Limits
 	cursorKey config.Secret
 
+	brokers      []string
+	topology     broker.Topology
+	security     broker.Security
+	startTimeout time.Duration
+
 	store clickhouse.Config
 }
 
@@ -71,6 +77,11 @@ func load(parser *config.Parser) (configuration, error) {
 			MaxRowsRead: uint64(parser.Int("SEAGULL_QUERY_API_MAX_ROWS_READ", 50_000_000, 1_000, 10_000_000_000)),
 		},
 		cursorKey: parser.Secret("SEAGULL_QUERY_API_CURSOR_KEY"),
+
+		brokers:      parser.RequiredList("SEAGULL_BACKBONE_BROKERS"),
+		topology:     broker.LoadTopology(parser),
+		security:     broker.LoadSecurity(parser, serviceName),
+		startTimeout: parser.Duration("SEAGULL_QUERY_API_START_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute),
 
 		store: storeConfig(parser),
 	}

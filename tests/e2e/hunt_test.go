@@ -76,6 +76,7 @@ type queryPlane struct {
 	authority *devpki.Authority
 	store     *answering
 	held      *holding
+	audited   *auditedTopic
 	stopped   chan error
 }
 
@@ -160,6 +161,7 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		t.Fatalf("build lister: %v", err)
 	}
 
+	audited := &auditedTopic{}
 	held, err := hunt.NewCapacity(16)
 	if err != nil {
 		t.Fatalf("build capacity: %v", err)
@@ -172,6 +174,7 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		Hunter:          hunter,
 		Lister:          lister,
 		Capacity:        held,
+		Trail:           audited,
 		Metrics:         instruments,
 		Instrumentation: platform.HTTP(),
 		Logger:          platform.Logger(),
@@ -192,6 +195,7 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		authority: authority,
 		store:     store,
 		held:      shelf,
+		audited:   audited,
 		stopped:   make(chan error, 1),
 	}
 	go func() { running.stopped <- platform.Run(ctx) }()

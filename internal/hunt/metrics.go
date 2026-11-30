@@ -13,6 +13,7 @@ type Metrics struct {
 	refusals *prometheus.CounterVec
 	page     *prometheus.HistogramVec
 	answer   *prometheus.HistogramVec
+	audited  *prometheus.CounterVec
 }
 
 // Nothing here is labelled by tenant, caller or field: a query plane sees who is
@@ -47,7 +48,13 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Buckets:   []float64{0.01, 0.05, 0.25, 1, 5, 15, 30},
 		}, []string{"dataset"}),
 	}
-	registry.MustRegister(instruments.queries, instruments.refusals, instruments.page, instruments.answer)
+	instruments.audited = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metrics.Namespace,
+		Subsystem: "hunt",
+		Name:      "audit_records_total",
+		Help:      "Audit records of questions and refusals published to the audit topic, by whether the backbone took them.",
+	}, []string{"outcome"})
+	registry.MustRegister(instruments.queries, instruments.refusals, instruments.page, instruments.answer, instruments.audited)
 	return instruments
 }
 
@@ -65,4 +72,12 @@ func (m *Metrics) refused(dataset Dataset, reason string) {
 func (m *Metrics) failed(dataset Dataset, elapsed time.Duration) {
 	m.queries.WithLabelValues(string(dataset), "failed").Inc()
 	m.answer.WithLabelValues(string(dataset)).Observe(elapsed.Seconds())
+}
+
+func (m *Metrics) recorded(err error, records int) {
+	outcome := "published"
+	if err != nil {
+		outcome = "refused"
+	}
+	m.audited.WithLabelValues(outcome).Add(float64(records))
 }

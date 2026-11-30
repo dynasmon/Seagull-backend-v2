@@ -169,6 +169,27 @@ func TestCallerCannotChooseTheRequestIdentifier(t *testing.T) {
 	}
 }
 
+func TestAHandlerReadsTheIdentifierItsRequestIsLoggedUnder(t *testing.T) {
+	instrumentation := httpx.NewInstrumentation(metrics.New("test-service"))
+	var read []string
+	handler := instrumentation.Handle("thing", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read = append(read, httpx.RequestID(r.Context()))
+		w.WriteHeader(http.StatusOK)
+	}))
+	for range 2 {
+		request := httptest.NewRequest(http.MethodGet, "/thing", nil)
+		request.Header.Set("X-Request-Id", "chosen-by-the-caller")
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	if len(read) != 2 || len(read[0]) != 16 || read[0] == read[1] || read[0] == "chosen-by-the-caller" {
+		t.Fatalf("handlers read %q", read)
+	}
+	if outside := httpx.RequestID(context.Background()); outside != "" {
+		t.Fatalf("read %q outside any request", outside)
+	}
+}
+
 func TestPanickingHandlerAnswersAndIsCounted(t *testing.T) {
 	captured := &safeBuffer{}
 	logger := slog.New(slog.NewJSONHandler(captured, nil))

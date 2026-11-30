@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
@@ -80,6 +81,14 @@ func statusClass(status int) string {
 	}
 }
 
+type requestKey struct{}
+
+// The identifier minted for the request being served, or empty outside one.
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestKey{}).(string)
+	return id
+}
+
 // The request identifier is always minted here: an identifier taken from the
 // request would let a caller choose what appears in the platform's logs.
 func requestID() string {
@@ -95,8 +104,9 @@ func (i *Instrumentation) Handle(route string, next http.Handler) http.Handler {
 		started := time.Now()
 		tracked := &recorder{ResponseWriter: w, status: http.StatusOK}
 
-		ctx := log.With(r.Context(),
-			slog.String("request_id", requestID()),
+		minted := requestID()
+		ctx := log.With(context.WithValue(r.Context(), requestKey{}, minted),
+			slog.String("request_id", minted),
 			slog.String("route", route),
 		)
 		request := r.WithContext(ctx)

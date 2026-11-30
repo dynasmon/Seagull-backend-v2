@@ -170,6 +170,27 @@ func TestATokenIsWorthlessOnAnotherConnection(t *testing.T) {
 	}
 }
 
+func TestAGenuineTokenRefusedNamesTheSessionItCarriesAndAForgedOneNothing(t *testing.T) {
+	minted := issuer(t, time.Hour)
+	session, token, err := minted.Issue("alice", fingerprint("alice's certificate"), when, 0)
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+
+	borrowed, err := minted.Verify(token, fingerprint("mallory's certificate"), when)
+	if !errors.Is(err, authz.ErrWrongCertificate) || borrowed.ID() != session.ID() || borrowed.Subject() != "alice" {
+		t.Fatalf("a borrowed token was refused as %v naming session %q", err, borrowed.ID())
+	}
+	late, err := minted.Verify(token, fingerprint("alice's certificate"), session.ExpiresAt())
+	if !errors.Is(err, authz.ErrExpired) || late.ID() != session.ID() {
+		t.Fatalf("an expired token was refused as %v naming session %q", err, late.ID())
+	}
+	forged, err := issuer(t, time.Hour).Verify(token, fingerprint("alice's certificate"), when)
+	if !errors.Is(err, authz.ErrToken) || !forged.Empty() {
+		t.Fatalf("a token another issuer signed was refused as %v naming session %q", err, forged.ID())
+	}
+}
+
 func TestOneCommonNameIsNotOneCertificate(t *testing.T) {
 	first := &x509.Certificate{Raw: []byte("first"), Subject: pkix.Name{CommonName: "alice"}}
 	second := &x509.Certificate{Raw: []byte("second"), Subject: pkix.Name{CommonName: "alice"}}

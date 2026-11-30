@@ -125,7 +125,9 @@ func (i *Issuer) Issue(subject string, binding [sha256.Size]byte, now time.Time,
 }
 
 // Signature first, so a caller who cannot forge a token learns nothing from the
-// order in which the remaining checks fail.
+// order in which the remaining checks fail. A genuine token refused for its
+// expiry or its certificate comes back with its session, so the refusal can name
+// what was presented; nothing is granted on anything but a nil error.
 func (i *Issuer) Verify(token string, presented [sha256.Size]byte, now time.Time) (Session, error) {
 	written, signature, found := strings.Cut(token, ".")
 	if !found {
@@ -163,10 +165,10 @@ func (i *Issuer) Verify(token string, presented [sha256.Size]byte, now time.Time
 		return Session{}, ErrToken
 	}
 	if session.Expired(now) {
-		return Session{}, ErrExpired
+		return session, ErrExpired
 	}
 	if !hmac.Equal(session.binding[:], presented[:]) {
-		return Session{}, ErrWrongCertificate
+		return session, ErrWrongCertificate
 	}
 	return session, nil
 }

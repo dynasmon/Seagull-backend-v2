@@ -50,6 +50,9 @@ type Metrics struct {
 	carried     *prometheus.CounterVec
 	uncarried   prometheus.Gauge
 	presented   *prometheus.CounterVec
+	audited     *prometheus.CounterVec
+	trailed     *prometheus.CounterVec
+	untrailed   prometheus.Gauge
 }
 
 func NewMetrics(registry *metrics.Registry) *Metrics {
@@ -269,7 +272,27 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 		instruments.presented.WithLabelValues(standing)
 	}
 
+	instruments.audited = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metrics.Namespace,
+		Subsystem: "control",
+		Name:      "audit_records_total",
+		Help:      "Audit records written for what this process decided, by action and whether the outbox took them.",
+	}, []string{"action", "outcome"})
+	instruments.trailed = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metrics.Namespace,
+		Subsystem: "control",
+		Name:      "audit_announced_total",
+		Help:      "Audit records carried from the outbox to the audit topic, by what came of them.",
+	}, []string{"outcome"})
+	instruments.untrailed = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: metrics.Namespace,
+		Subsystem: "control",
+		Name:      "audit_outstanding",
+		Help:      "Audit records the outbox holds that the audit topic has not been told about.",
+	})
+
 	registry.MustRegister(
+		instruments.audited, instruments.trailed, instruments.untrailed,
 		instruments.policy, instruments.roles, instruments.bindings, instruments.pinnedAt,
 		instruments.reloads, instruments.authn, instruments.authz,
 		instruments.sessions, instruments.opened, instruments.revoked, instruments.ratelimited,
@@ -510,5 +533,23 @@ func (m *Metrics) fleetFindingsCounted(open map[string]int) {
 func (m *Metrics) fleetRead(outcome string) {
 	if m != nil {
 		m.fleetReads.WithLabelValues(outcome).Inc()
+	}
+}
+
+func (m *Metrics) audit(action, outcome string, records int) {
+	if m != nil {
+		m.audited.WithLabelValues(action, outcome).Add(float64(records))
+	}
+}
+
+func (m *Metrics) auditAnnounced(outcome string, records int) {
+	if m != nil {
+		m.trailed.WithLabelValues(outcome).Add(float64(records))
+	}
+}
+
+func (m *Metrics) auditOutstanding(count int) {
+	if m != nil {
+		m.untrailed.Set(float64(count))
 	}
 }

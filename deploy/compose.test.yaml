@@ -58,7 +58,7 @@ services:
   # caller, holds no capability and joins neither the backbone nor the stores.
   # It reads a saved archive rather than the Docker socket, which would be root.
   grype:
-    image: anchore/grype:v0.121.3-nonroot@sha256:33559478ce73255cf4457a8343add3693788be2b40dd471c3dac2713f1c80c1d
+    image: anchore/grype:v0.122.1-nonroot@sha256:35e6adfef62c2d04fa4995a30dd28829963ce62506c343bf3ed4ae9b5db1dadc
     profiles: [scan]
     user: ${SEAGULL_RUNTIME_USER:-65532:65532}
     read_only: true

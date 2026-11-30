@@ -113,7 +113,7 @@ services:
     <<: *hardening
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.37.168@sha256:a56702852d7c8055a021a42a3a60f49daa49e9204a949ea033e51bb327948648
+    image: clickhouse/clickhouse-server:26.8.44.3@sha256:4df95084ff95ba95fbe0c512f199b214a738f913fa9e23d2b5e379fffdfa62fc
     restart: unless-stopped
     networks: [backbone]
     environment:
@@ -159,7 +159,7 @@ services:
   # The relational store. Alerts are mutable, low volume and owned by a person,
   # which is the opposite of the analytical workload beside it.
   postgres:
-    image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     restart: unless-stopped
     networks: [backbone]
     environment:

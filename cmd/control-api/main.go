@@ -12,6 +12,7 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentpolicy"
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentupdate"
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/clickhouse"
@@ -25,6 +26,8 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/policyfile"
 	"github.com/dynasmon/Seagull-backend-v2/internal/postgres"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ruleset"
+	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
 )
 
 func main() {
@@ -170,6 +173,14 @@ func controlAPI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := pinned(ctx, trail, registry.Current(), settings.alerts.Timeout); err != nil {
+		return err
+	}
+	rulesetsRecorded, err := newRulesetTrail(published.catalogue, trail, platform.Logger(), settings.announceEvery)
+	if err != nil {
+		return err
+	}
+	administered.trail = rulesetsRecorded
 
 	guard, err := control.NewGuard(control.GuardOptions{
 		Sessions: sessions,
@@ -335,12 +346,13 @@ func controlAPI(ctx context.Context) error {
 	platform.Health().Register("backbone", published.publisher.Ping)
 	platform.Health().Register("alert-store", raised.Ping)
 	platform.Health().Register("telemetry-store", seen.Ping)
-	platform.Add(published.follower(platform.Logger()))
+	platform.Add(published.follower(platform.Logger(), rulesetsRecorded.poke))
 	platform.Add(listener)
 	platform.Add(renewals)
 	platform.Add(announcer)
 	platform.Add(carrier)
 	platform.Add(trail)
+	platform.Add(rulesetsRecorded)
 	platform.Add(sweeper{sessions: sessions, every: settings.sessionLife})
 	fleet, err := control.NewFleetReader(control.FleetReaderOptions{
 		Registry: raised.Agents(),
@@ -469,6 +481,21 @@ func agentUpdateRoot(settings configuration) (func() (*agentupdate.Root, error),
 	return read, held.Version(), nil
 }
 
+// The policy a process decides by is part of the record: a change reads as a new
+// digest, and a process that cannot record what it was pinned to does not serve.
+func pinned(ctx context.Context, trail *control.Trail, policy *authz.Policy, timeout time.Duration) error {
+	recordCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return trail.Succeeded(recordCtx, audit.Draft{
+		Actor:    audit.Platform(control.Component),
+		Origin:   audit.Origin{Component: control.Component},
+		At:       time.Now(),
+		Action:   auditv1.Event_ACTION_ACCESS_POLICY_LOADED,
+		Resource: controlv1.Resource_RESOURCE_POLICIES,
+		Change:   audit.Change{After: policy.ID().String()},
+	})
+}
+
 func policySource(path string) control.Source {
 	directory, name := filepath.Split(path)
 	if directory == "" {
@@ -579,8 +606,13 @@ func (l rulesetLog) applying(logger *slog.Logger) broker.Deliver {
 	}
 }
 
-func (l rulesetLog) follower(logger *slog.Logger) follower {
-	return follower{reader: l.reader, deliver: l.applying(logger)}
+func (l rulesetLog) follower(logger *slog.Logger, applied func()) follower {
+	apply := l.applying(logger)
+	return follower{reader: l.reader, deliver: func(ctx context.Context, records []broker.Record) error {
+		err := apply(ctx, records)
+		applied()
+		return err
+	}}
 }
 
 func (l rulesetLog) close() {

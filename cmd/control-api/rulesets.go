@@ -24,6 +24,7 @@ type rulesets struct {
 	catalogue *ruleset.Catalogue
 	publisher publisher
 	largest   int
+	trail     *rulesetTrail
 }
 
 type publisher interface {
@@ -80,12 +81,14 @@ func (r rulesets) Publish(ctx context.Context, request *rulesetv1.PublishRequest
 		}}}
 		return answer, nil
 	}
+	r.trail.lend(publishedID(version.ID()), draft)
 	if err := r.publisher.Publish(ctx, record); err != nil {
 		return nil, err
 	}
 	if err := r.catalogue.Apply(record); err != nil {
 		return nil, err
 	}
+	r.trail.poke()
 	answer.Published = true
 	return answer, nil
 }
@@ -122,6 +125,7 @@ func (r rulesets) Activate(ctx context.Context, id, note, by string, at time.Tim
 		ActivatedAt: timestamppb.New(at.UTC()),
 		Note:        note,
 	}
+	r.trail.lend(activatedID(active), draft)
 	if err := r.publisher.Activate(ctx, ruleset.ActivationKey(active), active); err != nil {
 		return nil, err
 	}
@@ -131,6 +135,7 @@ func (r rulesets) Activate(ctx context.Context, id, note, by string, at time.Tim
 	if err := r.catalogue.Apply(&rulesetv1.Record{Record: &rulesetv1.Record_Active{Active: active}}); err != nil {
 		return nil, err
 	}
+	r.trail.poke()
 	return &rulesetv1.ActivationResponse{Active: active, Replaced: replaced}, nil
 }
 

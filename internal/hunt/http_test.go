@@ -31,6 +31,7 @@ func holding(t *testing.T, dataset hunt.Dataset, source hunt.Source, held *hunt.
 		Grants:       policy(t),
 		Hunter:       hunter(t, source),
 		Capacity:     held,
+		Trail:        &heard{},
 		Metrics:      hunt.NewMetrics(metrics.New("test")),
 		MaxBodyBytes: 4 << 10,
 	})
@@ -195,14 +196,14 @@ func TestAStoreThatRanOutOfTimeSaysSo(t *testing.T) {
 }
 
 func TestAHandlerNeedsAHunterACeilingAndADataset(t *testing.T) {
-	if _, err := hunt.NewHandler(hunt.Events, hunt.HandlerOptions{Hunter: hunter(t, &store{}), MaxBodyBytes: 1024, Capacity: capacity(t, 1),
+	if _, err := hunt.NewHandler(hunt.Events, hunt.HandlerOptions{Hunter: hunter(t, &store{}), MaxBodyBytes: 1024, Capacity: capacity(t, 1), Trail: &heard{},
 		Metrics: hunt.NewMetrics(metrics.New("test"))}); err == nil {
 		t.Error("a handler without the policy that says who may ask was built")
 	}
-	if _, err := hunt.NewHandler(hunt.Events, hunt.HandlerOptions{Grants: policy(t), MaxBodyBytes: 1024, Capacity: capacity(t, 1)}); err == nil {
+	if _, err := hunt.NewHandler(hunt.Events, hunt.HandlerOptions{Grants: policy(t), MaxBodyBytes: 1024, Capacity: capacity(t, 1), Trail: &heard{}}); err == nil {
 		t.Error("a handler was built with nothing to ask")
 	}
-	if _, err := hunt.NewHandler("alerts", hunt.HandlerOptions{Grants: policy(t), Hunter: hunter(t, &store{}), MaxBodyBytes: 1024, Capacity: capacity(t, 1)}); err == nil {
+	if _, err := hunt.NewHandler("alerts", hunt.HandlerOptions{Grants: policy(t), Hunter: hunter(t, &store{}), MaxBodyBytes: 1024, Capacity: capacity(t, 1), Trail: &heard{}}); err == nil {
 		t.Error("a handler was built for a dataset no store holds")
 	}
 }

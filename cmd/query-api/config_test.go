@@ -12,7 +12,11 @@ import (
 func environment(t *testing.T, set map[string]string) *config.Parser {
 	t.Helper()
 
-	values := map[string]string{"SEAGULL_QUERY_STORE_ADDRESS": "127.0.0.1:9000"}
+	values := map[string]string{
+		"SEAGULL_QUERY_STORE_ADDRESS":     "127.0.0.1:9000",
+		"SEAGULL_BACKBONE_BROKERS":        "127.0.0.1:9092",
+		"SEAGULL_BACKBONE_SASL_MECHANISM": "none",
+	}
 	for _, key := range []string{"SEAGULL_QUERY_API_TLS_CERT", "SEAGULL_QUERY_API_TLS_KEY", "SEAGULL_QUERY_API_CALLER_CA", "SEAGULL_QUERY_API_POLICY"} {
 		path := filepath.Join(t.TempDir(), key)
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -44,5 +48,13 @@ func TestAnAnalystRateLimitIsAtLeastOneOrTurnedOffInWords(t *testing.T) {
 	off, err := load(environment(t, map[string]string{"SEAGULL_QUERY_API_RATE_PER_SECOND": "unlimited"}))
 	if err != nil || off.rateLimited {
 		t.Errorf("a query plane told unlimited is limited=%v (%v)", off.rateLimited, err)
+	}
+}
+
+func TestTheReadPlaneIsToldWhereTheAuditTopicIs(t *testing.T) {
+	if _, err := load(config.New(func(key string) (string, bool) {
+		return map[string]string{"SEAGULL_QUERY_STORE_ADDRESS": "127.0.0.1:9000"}[key], key == "SEAGULL_QUERY_STORE_ADDRESS"
+	})); err == nil || !strings.Contains(err.Error(), "SEAGULL_BACKBONE_BROKERS") {
+		t.Errorf("a read plane with no backbone to record its questions on was configured: %v", err)
 	}
 }

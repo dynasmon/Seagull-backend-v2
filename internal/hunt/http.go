@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -36,18 +37,22 @@ type HandlerOptions struct {
 	Lister       *Lister
 	Capacity     *Capacity
 	Limiter      *ratelimit.Limiter
+	Trail        Trail
 	Metrics      *Metrics
 	MaxBodyBytes int64
+	Now          func() time.Time
 }
 
 type Handler struct {
 	grants       Grants
 	capacity     *Capacity
 	limiter      *ratelimit.Limiter
+	trail        Trail
 	metrics      *Metrics
 	maxBodyBytes int64
 	dataset      Dataset
 	route        route
+	now          func() time.Time
 }
 
 func NewHandler(dataset Dataset, options HandlerOptions) (*Handler, error) {
@@ -60,19 +65,26 @@ func NewHandler(dataset Dataset, options HandlerOptions) (*Handler, error) {
 		return nil, errors.New("the hunt handler needs a ceiling on what the process holds at once")
 	case options.Metrics == nil:
 		return nil, errors.New("the hunt handler needs metrics")
+	case options.Trail == nil:
+		return nil, errors.New("the hunt handler records every question it answers and needs an audit trail")
 	}
 	served, err := routeOf(dataset, options)
 	if err != nil {
 		return nil, err
 	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
 	return &Handler{
 		grants:       options.Grants,
 		capacity:     options.Capacity,
 		limiter:      options.Limiter,
+		trail:        options.Trail,
 		metrics:      options.Metrics,
 		maxBodyBytes: options.MaxBodyBytes,
 		dataset:      dataset,
 		route:        served,
+		now:          options.Now,
 	}, nil
 }
 
@@ -131,6 +143,7 @@ func routeOf(dataset Dataset, options HandlerOptions) (route, error) {
 // and a ceiling on the whole of it, so one analyst asking expensive questions
 // cannot become every analyst waiting.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	caller := CallerFromConnection(r.TLS)
 	scope, err := Authorize(r.TLS, h.grants, h.dataset)
 	if err != nil {
 		code := CodeUnscoped
@@ -138,11 +151,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			code = CodeForbidden
 		}
 		h.metrics.refused(h.dataset, code)
+		h.recordDenial(r, caller, code)
 		refuse(w, http.StatusForbidden, code, err.Error(), "")
 		return
 	}
 
-	caller := CallerFromConnection(r.TLS)
 	ctx := log.With(r.Context(), slog.String("caller", caller))
 
 	if !h.limiter.Allow(caller) {
@@ -170,6 +183,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	page, err := h.route.answer(ctx, scope, asked)
 	if err != nil {
 		h.refuseQuery(ctx, w, err)
+		return
+	}
+	records, err := h.asked(r, caller, scope, asked)
+	if err == nil {
+		err = h.trail.Publish(ctx, records...)
+	}
+	h.metrics.recorded(err, len(records))
+	if err != nil {
+		log.From(ctx).Error("question_not_recorded", slog.String("dataset", string(h.dataset)), slog.String("error", err.Error()))
+		w.Header().Set("Retry-After", retryUnrecorded)
+		refuse(w, http.StatusServiceUnavailable, CodeUnrecorded, "the question could not be recorded, so it is not answered", "")
 		return
 	}
 	respond(w, http.StatusOK, page)

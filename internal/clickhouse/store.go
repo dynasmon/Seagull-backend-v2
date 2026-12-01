@@ -166,11 +166,11 @@ type Config struct {
 	ServerName string
 }
 
-func LoadConfig(prefix string, parser *config.Parser) Config {
+func LoadConfig(prefix string, parser *config.Parser, user string) Config {
 	return Config{
 		Address:    parser.RequiredString(prefix + "_ADDRESS"),
 		Database:   parser.String(prefix+"_DATABASE", "seagull"),
-		User:       parser.String(prefix+"_USER", "seagull"),
+		User:       parser.String(prefix+"_USER", user),
 		Password:   parser.Secret(prefix + "_PASSWORD"),
 		Timeout:    parser.Duration(prefix+"_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute),
 		TLS:        parser.Bool(prefix+"_TLS", true),

@@ -46,7 +46,7 @@ func load(parser *config.Parser) (configuration, error) {
 
 		signingKeyFile: parser.RequiredFilePath("SEAGULL_AUDIT_WRITER_SIGNING_KEY"),
 
-		store: clickhouse.LoadConfig("SEAGULL_AUDIT_STORE", parser),
+		store: clickhouse.LoadConfig("SEAGULL_AUDIT_STORE", parser, serviceName),
 	}
 
 	return loaded, parser.Err()

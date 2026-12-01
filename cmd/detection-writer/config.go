@@ -53,5 +53,5 @@ func load(parser *config.Parser) (configuration, error) {
 // one, and an operator who moves detections to a cluster of their own should not
 // have to move telemetry with them.
 func storeConfig(parser *config.Parser) clickhouse.Config {
-	return clickhouse.LoadConfig("SEAGULL_DETECTION_STORE", parser)
+	return clickhouse.LoadConfig("SEAGULL_DETECTION_STORE", parser, serviceName)
 }

@@ -120,6 +120,7 @@ services:
       CLICKHOUSE_DB: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
       CLICKHOUSE_USER: ${SEAGULL_EVENT_STORE_USER:-seagull}
       CLICKHOUSE_PASSWORD: ${SEAGULL_EVENT_STORE_PASSWORD:-}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ulimits:
       nofile:
         soft: 262144
@@ -133,7 +134,8 @@ services:
       retries: 20
 
   # Applied by a command that runs to completion, never by a process on its way
-  # to serving traffic. The writer waits for it and verifies the result.
+  # to serving traffic: the schema, then every component's user, from passwords
+  # only this command mounts. The processes wait for it and verify the result.
   store-migrator:
     build:
       context: ..
@@ -151,8 +153,11 @@ services:
       SEAGULL_EVENT_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
       SEAGULL_EVENT_STORE_USER: ${SEAGULL_EVENT_STORE_USER:-seagull}
       SEAGULL_EVENT_STORE_PASSWORD: ${SEAGULL_EVENT_STORE_PASSWORD:-}
+      SEAGULL_STORE_PRINCIPALS_DIR: /run/store-principals
       SEAGULL_EVENT_STORE_TLS: ${SEAGULL_EVENT_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
+    volumes:
+      - ../.local/store-principals:/run/store-principals:ro
     restart: "no"
     <<: *hardening
 

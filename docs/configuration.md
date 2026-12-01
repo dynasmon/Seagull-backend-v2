@@ -410,17 +410,20 @@ that spread, so an analyst can see the order was not established by the data. Se
 |---|---|---|
 | `SEAGULL_EVENT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_EVENT_STORE_DATABASE` | `seagull` | the database holding `security_events` |
-| `SEAGULL_EVENT_STORE_USER` | `seagull` | |
-| `SEAGULL_EVENT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_EVENT_STORE_USER` | `event-writer`; `seagull` for `store-migrator` | the writer's own user; `store-migrator` reaches the store as its administrator, which manages access |
+| `SEAGULL_EVENT_STORE_PASSWORD` | empty | read from `..._FILE`: the writer's own password, the administrator's for `store-migrator` |
 | `SEAGULL_EVENT_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_EVENT_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_EVENT_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_EVENT_STORE_TLS_SERVER_NAME` | unset | name the store certificate must carry; the dialled host when unset |
 | `SEAGULL_MIGRATOR_WAIT` | `1m` | how long `store-migrator` asks the store to answer before it gives up; up to an hour, and `0s` asks once |
+| `SEAGULL_STORE_PRINCIPALS_DIR` | required | `store-migrator` only: a file named after each component that reaches the store, holding its password |
 
 Every ClickHouse connection uses verified TLS by default. The local Compose
 topology disables it explicitly because its ClickHouse listener is confined to
-the development network and has no certificate.
+the development network and has no certificate. Every component reaches the store
+as its own user, which `store-migrator` makes once the schema is current; see
+"The store's users".
 
 ### detection-writer
 
@@ -432,8 +435,8 @@ the development network and has no certificate.
 | `SEAGULL_DETECTION_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_DETECTION_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_DETECTION_STORE_DATABASE` | `seagull` | the database holding `security_detections` |
-| `SEAGULL_DETECTION_STORE_USER` | `seagull` | |
-| `SEAGULL_DETECTION_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_DETECTION_STORE_USER` | `detection-writer` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_DETECTION_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_DETECTION_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_DETECTION_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_DETECTION_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -455,8 +458,8 @@ processes choosing the same adapter is not the same as sharing one.
 | `SEAGULL_INVENTORY_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_INVENTORY_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_INVENTORY_STORE_DATABASE` | `seagull` | the database holding `asset_inventory` |
-| `SEAGULL_INVENTORY_STORE_USER` | `seagull` | |
-| `SEAGULL_INVENTORY_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_INVENTORY_STORE_USER` | `inventory-projector` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_INVENTORY_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_INVENTORY_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_INVENTORY_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_INVENTORY_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -478,8 +481,8 @@ everything the record was about to confirm.
 | `SEAGULL_STATUS_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_STATUS_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_STATUS_STORE_DATABASE` | `seagull` | the database holding `agent_status`, which `control-api` reads through `SEAGULL_CONTROL_TELEMETRY_STORE_*` |
-| `SEAGULL_STATUS_STORE_USER` | `seagull` | |
-| `SEAGULL_STATUS_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_STATUS_STORE_USER` | `status-projector` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_STATUS_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_STATUS_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_STATUS_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_STATUS_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -549,8 +552,8 @@ seagull_fleetjudge_refusals_total{outcome="counted|outdated"}
 | `SEAGULL_AGENT_FINDING_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_AGENT_FINDING_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_AGENT_FINDING_STORE_DATABASE` | `seagull` | the database holding `agent_findings`, which `control-api` reads through `SEAGULL_CONTROL_TELEMETRY_STORE_*` |
-| `SEAGULL_AGENT_FINDING_STORE_USER` | `seagull` | |
-| `SEAGULL_AGENT_FINDING_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_AGENT_FINDING_STORE_USER` | `agent-finding-writer` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_AGENT_FINDING_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_AGENT_FINDING_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_AGENT_FINDING_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_AGENT_FINDING_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -571,8 +574,8 @@ batch is durable; a decision is never skipped to make progress.
 | `SEAGULL_AUDIT_WRITER_SIGNING_KEY` | required | the Ed25519 private key the checkpoints are sealed with, one PKCS#8 PEM block as `openssl genpkey -algorithm ed25519` writes it; held by this process alone |
 | `SEAGULL_AUDIT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_AUDIT_STORE_DATABASE` | `seagull` | the database holding `audit_entries` and `audit_checkpoints` |
-| `SEAGULL_AUDIT_STORE_USER` | `seagull` | |
-| `SEAGULL_AUDIT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_AUDIT_STORE_USER` | `audit-writer` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_AUDIT_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_AUDIT_STORE_TIMEOUT` | `30s` | budget for one attempt, its three reads and its two inserts, and to dial |
 | `SEAGULL_AUDIT_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_AUDIT_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -608,8 +611,8 @@ what arrives meanwhile waits in the topic.
 | `SEAGULL_ASSESSMENT_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_ASSESSMENT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_ASSESSMENT_STORE_DATABASE` | `seagull` | the database holding `agent_assessments`, which `control-api` reads through `SEAGULL_CONTROL_TELEMETRY_STORE_*` |
-| `SEAGULL_ASSESSMENT_STORE_USER` | `seagull` | |
-| `SEAGULL_ASSESSMENT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_ASSESSMENT_STORE_USER` | `assessment-projector` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_ASSESSMENT_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_ASSESSMENT_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_ASSESSMENT_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_ASSESSMENT_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -633,8 +636,8 @@ progress.
 | `SEAGULL_VULNERABILITY_MATCHER_FRESHNESS` | `48h` | how old a feed's last complete reading may be, measured from the inventory read; older intelligence raises what it finds and closes nothing |
 | `SEAGULL_VULNERABILITY_MATCHER_STORE_ADDRESS` | required | the analytical store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_VULNERABILITY_MATCHER_STORE_DATABASE` | `seagull` | the database holding the inventory, advisory and findings tables |
-| `SEAGULL_VULNERABILITY_MATCHER_STORE_USER` | `seagull` | a user that reads those tables and writes nothing, in a deployment |
-| `SEAGULL_VULNERABILITY_MATCHER_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_VULNERABILITY_MATCHER_STORE_USER` | `vulnerability-matcher` | its own user, which reads those tables and writes nothing, made by `store-migrator` |
+| `SEAGULL_VULNERABILITY_MATCHER_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_VULNERABILITY_MATCHER_STORE_TIMEOUT` | `30s` | budget for one read, and to dial |
 | `SEAGULL_VULNERABILITY_MATCHER_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_VULNERABILITY_MATCHER_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -659,8 +662,8 @@ moves only once the batch is published.
 | `SEAGULL_FINDING_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_FINDING_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_FINDING_STORE_DATABASE` | `seagull` | the database holding `vulnerability_findings` and `vulnerability_assessments` |
-| `SEAGULL_FINDING_STORE_USER` | `seagull` | |
-| `SEAGULL_FINDING_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_FINDING_STORE_USER` | `finding-writer` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_FINDING_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_FINDING_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_FINDING_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_FINDING_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -715,8 +718,8 @@ unless a deployment names it.
 | `SEAGULL_ADVISORY_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_ADVISORY_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_ADVISORY_STORE_DATABASE` | `seagull` | the database holding `vulnerability_advisories` |
-| `SEAGULL_ADVISORY_STORE_USER` | `seagull` | |
-| `SEAGULL_ADVISORY_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_ADVISORY_STORE_USER` | `advisory-writer` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_ADVISORY_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_ADVISORY_STORE_TIMEOUT` | `30s` | budget for one write attempt, and to dial |
 | `SEAGULL_ADVISORY_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_ADVISORY_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
@@ -839,8 +842,8 @@ detection away from somebody's triage.
 | `SEAGULL_CONTROL_API_LIVENESS_HORIZON` | `720h` | how far back it looks for when an agent was last heard from |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_ADDRESS` | required | ClickHouse address, read only, for those questions |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_DATABASE` | `seagull` | |
-| `SEAGULL_CONTROL_TELEMETRY_STORE_USER` | `seagull` | |
-| `SEAGULL_CONTROL_TELEMETRY_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
+| `SEAGULL_CONTROL_TELEMETRY_STORE_USER` | `control-api` | its own user, which `store-migrator` makes (see "The store's users") |
+| `SEAGULL_CONTROL_TELEMETRY_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_CONTROL_TELEMETRY_STORE_TLS_SERVER_NAME` | unset | name the store certificate must carry; the dialled host when unset |
@@ -968,6 +971,9 @@ check is held to the contract before the policy is accepted; see
 | `SEAGULL_QUERY_API_RATE_BURST` | `20` | burst above that budget |
 | `SEAGULL_QUERY_API_TRACKED_CALLERS` | `4096` | how many callers the limiter remembers |
 | `SEAGULL_QUERY_STORE_ADDRESS` | required | ClickHouse address, read only |
+| `SEAGULL_QUERY_STORE_DATABASE` | `seagull` | the database `store-migrator` migrates |
+| `SEAGULL_QUERY_STORE_USER` | `query-api` | its own user, which reads and writes nothing, made by `store-migrator` |
+| `SEAGULL_QUERY_STORE_PASSWORD` | empty | its own password, read from `..._FILE` |
 | `SEAGULL_QUERY_STORE_TLS` | `true` | verify and encrypt the native connection; development Compose explicitly sets `false` |
 | `SEAGULL_QUERY_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_QUERY_STORE_TLS_SERVER_NAME` | unset | name the store certificate must carry; the dialled host when unset |
@@ -1154,6 +1160,59 @@ group sessions, records and reads refused, `reason` being `authentication` or
 refusals arrive, naming the newest, and holds again once a look finds none. A
 consumer's group can no longer be renamed: a replay moves the group's offsets with
 the broker's own tools.
+
+## The store's users
+
+Every component reaches ClickHouse as itself: its user is its name, and what it
+may do there is the grant `clickhouse.Grants` names, `SELECT` on what it reads and
+`INSERT` on what it adds to. No component alters, updates, deletes, truncates,
+optimizes, drops or creates anything, and none manages access: the schema, its
+rebuilds and the users are `store-migrator`'s. Only `audit-writer` adds to the
+audit trail. `schema_migrations` is read by every component that verifies its
+schema before it serves.
+
+| Component | Reads | Adds to |
+|---|---|---|
+| `event-writer` | `schema_migrations` | `security_events` |
+| `detection-writer` | `schema_migrations` | `security_detections` |
+| `inventory-projector` | `schema_migrations` | `asset_inventory`, `asset_package_holders`, `asset_inventory_scans` |
+| `status-projector` | `schema_migrations` | `agent_status` |
+| `assessment-projector` | `schema_migrations` | `agent_assessments` |
+| `agent-finding-writer` | `schema_migrations` | `agent_findings` |
+| `advisory-writer` | `schema_migrations` | `vulnerability_advisories`, `vulnerability_affected`, `vulnerability_feed_syncs` |
+| `finding-writer` | `schema_migrations` | `vulnerability_findings`, `vulnerability_assessments` |
+| `vulnerability-matcher` | `schema_migrations`, `asset_inventory`, `asset_inventory_scans`, `asset_package_holders`, `vulnerability_affected`, `vulnerability_advisories`, `vulnerability_feed_syncs`, `vulnerability_findings` | |
+| `audit-writer` | `schema_migrations`, `audit_entries`, `audit_checkpoints` | `audit_entries`, `audit_checkpoints` |
+| `query-api` | `schema_migrations`, `security_events`, `security_detections`, `asset_inventory`, `asset_inventory_scans`, `vulnerability_findings`, `vulnerability_assessments`, `vulnerability_advisories`, `vulnerability_affected` | |
+| `control-api` | `security_events`, `agent_status`, `agent_assessments`, `agent_findings` | |
+
+`store-migrator` makes them once the schema is current, as the store's
+administrator, which must manage access: `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`
+in the reference image, and an administrator that may not is refused by name. It
+reads `SEAGULL_STORE_PRINCIPALS_DIR`, a directory holding one file named after each
+component with that component's password — the shape of a Kubernetes Secret
+mounted as a volume — and on every run sets each component's credential again,
+which replaces any other way its user had to authenticate; replaces whatever the
+user holds directly with exactly its grant, in one statement; revokes every role
+granted to it; and leaves every other user alone. Each change is logged as
+`store_principals_changed`, and the run ends with `store_principals_current`. It
+then asks as each component and refuses to finish while one cannot reach the store
+with its password, or sees a table its grant does not name or misses one it does:
+the store accepts a grant on a table it does not keep, so a grant the schema has
+not caught up with fails here and not at a component's first read. A host restriction an operator adds to a component's
+user must admit the migrator, which logs in as each component to verify.
+
+Each process reads its own password through `SEAGULL_*_STORE_PASSWORD_FILE` and
+reaches the database the migrator migrates. `make up` makes the passwords under
+`.local/store-principals/`, kept once made, and Compose mounts the directory into
+`store-migrator` alone and each component's file into that component alone; no
+component is given the administrator's password. A password changed in the
+directory is set on the migrator's next run, and a process picks it up when it
+restarts.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEAGULL_STORE_PRINCIPALS_DIR` | required | `store-migrator` only: one file per component that reaches the store, named after it, holding its password |
 
 ## The telemetry store
 

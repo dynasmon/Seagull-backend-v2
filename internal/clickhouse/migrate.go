@@ -23,8 +23,9 @@ ENGINE = MergeTree
 ORDER BY version`
 
 type Migrator struct {
-	connection driver.Conn
-	logger     *slog.Logger
+	connection    driver.Conn
+	configuration Config
+	logger        *slog.Logger
 }
 
 func NewMigrator(configuration Config, logger *slog.Logger) (*Migrator, error) {
@@ -35,7 +36,7 @@ func NewMigrator(configuration Config, logger *slog.Logger) (*Migrator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Migrator{connection: connection, logger: logger}, nil
+	return &Migrator{connection: connection, configuration: configuration, logger: logger}, nil
 }
 
 // Applied in order and recorded one at a time, so an interrupted run resumes

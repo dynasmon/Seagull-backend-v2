@@ -246,11 +246,12 @@ services:
       <<: *backbone
       SEAGULL_EVENT_STORE_ADDRESS: clickhouse:9000
       SEAGULL_EVENT_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
-      SEAGULL_EVENT_STORE_USER: ${SEAGULL_EVENT_STORE_USER:-seagull}
-      SEAGULL_EVENT_STORE_PASSWORD: ${SEAGULL_EVENT_STORE_PASSWORD:-}
+      SEAGULL_EVENT_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_EVENT_STORE_TLS: ${SEAGULL_EVENT_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/event-writer:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -271,12 +272,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_DETECTION_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_DETECTION_STORE_DATABASE: ${SEAGULL_DETECTION_STORE_DATABASE:-seagull}
-      SEAGULL_DETECTION_STORE_USER: ${SEAGULL_DETECTION_STORE_USER:-seagull}
-      SEAGULL_DETECTION_STORE_PASSWORD: ${SEAGULL_DETECTION_STORE_PASSWORD:-}
+      SEAGULL_DETECTION_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_DETECTION_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_DETECTION_STORE_TLS: ${SEAGULL_DETECTION_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/detection-writer:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -300,12 +302,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_INVENTORY_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_INVENTORY_STORE_DATABASE: ${SEAGULL_INVENTORY_STORE_DATABASE:-seagull}
-      SEAGULL_INVENTORY_STORE_USER: ${SEAGULL_INVENTORY_STORE_USER:-seagull}
-      SEAGULL_INVENTORY_STORE_PASSWORD: ${SEAGULL_INVENTORY_STORE_PASSWORD:-}
+      SEAGULL_INVENTORY_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_INVENTORY_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_INVENTORY_STORE_TLS: ${SEAGULL_INVENTORY_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/inventory-projector:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -331,12 +334,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_VULNERABILITY_MATCHER_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_VULNERABILITY_MATCHER_STORE_DATABASE: ${SEAGULL_VULNERABILITY_MATCHER_STORE_DATABASE:-seagull}
-      SEAGULL_VULNERABILITY_MATCHER_STORE_USER: ${SEAGULL_VULNERABILITY_MATCHER_STORE_USER:-seagull}
-      SEAGULL_VULNERABILITY_MATCHER_STORE_PASSWORD: ${SEAGULL_VULNERABILITY_MATCHER_STORE_PASSWORD:-}
+      SEAGULL_VULNERABILITY_MATCHER_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_VULNERABILITY_MATCHER_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_VULNERABILITY_MATCHER_STORE_TLS: ${SEAGULL_VULNERABILITY_MATCHER_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/vulnerability-matcher:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -360,12 +364,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_FINDING_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_FINDING_STORE_DATABASE: ${SEAGULL_FINDING_STORE_DATABASE:-seagull}
-      SEAGULL_FINDING_STORE_USER: ${SEAGULL_FINDING_STORE_USER:-seagull}
-      SEAGULL_FINDING_STORE_PASSWORD: ${SEAGULL_FINDING_STORE_PASSWORD:-}
+      SEAGULL_FINDING_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_FINDING_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_FINDING_STORE_TLS: ${SEAGULL_FINDING_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/finding-writer:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -389,12 +394,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_STATUS_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_STATUS_STORE_DATABASE: ${SEAGULL_STATUS_STORE_DATABASE:-seagull}
-      SEAGULL_STATUS_STORE_USER: ${SEAGULL_STATUS_STORE_USER:-seagull}
-      SEAGULL_STATUS_STORE_PASSWORD: ${SEAGULL_STATUS_STORE_PASSWORD:-}
+      SEAGULL_STATUS_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_STATUS_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_STATUS_STORE_TLS: ${SEAGULL_STATUS_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/status-projector:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -440,12 +446,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_AGENT_FINDING_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_AGENT_FINDING_STORE_DATABASE: ${SEAGULL_AGENT_FINDING_STORE_DATABASE:-seagull}
-      SEAGULL_AGENT_FINDING_STORE_USER: ${SEAGULL_AGENT_FINDING_STORE_USER:-seagull}
-      SEAGULL_AGENT_FINDING_STORE_PASSWORD: ${SEAGULL_AGENT_FINDING_STORE_PASSWORD:-}
+      SEAGULL_AGENT_FINDING_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_AGENT_FINDING_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_AGENT_FINDING_STORE_TLS: ${SEAGULL_AGENT_FINDING_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/agent-finding-writer:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -469,9 +476,8 @@ services:
     environment:
       <<: *backbone
       SEAGULL_AUDIT_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_AUDIT_STORE_DATABASE: ${SEAGULL_AUDIT_STORE_DATABASE:-seagull}
-      SEAGULL_AUDIT_STORE_USER: ${SEAGULL_AUDIT_STORE_USER:-seagull}
-      SEAGULL_AUDIT_STORE_PASSWORD: ${SEAGULL_AUDIT_STORE_PASSWORD:-}
+      SEAGULL_AUDIT_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_AUDIT_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_AUDIT_STORE_TLS: ${SEAGULL_AUDIT_STORE_TLS:-false}
       # Mounted here alone, from a directory of its own: no other process holds
       # the key that seals the trail, the ones that mount .local/pki included.
@@ -479,6 +485,7 @@ services:
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
     volumes:
+      - ../.local/store-principals/audit-writer:/run/store/password:ro
       - ../.local/audit-signing:/run/audit:ro
     restart: unless-stopped
     <<: *hardening
@@ -503,12 +510,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_ASSESSMENT_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_ASSESSMENT_STORE_DATABASE: ${SEAGULL_ASSESSMENT_STORE_DATABASE:-seagull}
-      SEAGULL_ASSESSMENT_STORE_USER: ${SEAGULL_ASSESSMENT_STORE_USER:-seagull}
-      SEAGULL_ASSESSMENT_STORE_PASSWORD: ${SEAGULL_ASSESSMENT_STORE_PASSWORD:-}
+      SEAGULL_ASSESSMENT_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_ASSESSMENT_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_ASSESSMENT_STORE_TLS: ${SEAGULL_ASSESSMENT_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/assessment-projector:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -557,12 +565,13 @@ services:
     environment:
       <<: *backbone
       SEAGULL_ADVISORY_STORE_ADDRESS: clickhouse:9000
-      SEAGULL_ADVISORY_STORE_DATABASE: ${SEAGULL_ADVISORY_STORE_DATABASE:-seagull}
-      SEAGULL_ADVISORY_STORE_USER: ${SEAGULL_ADVISORY_STORE_USER:-seagull}
-      SEAGULL_ADVISORY_STORE_PASSWORD: ${SEAGULL_ADVISORY_STORE_PASSWORD:-}
+      SEAGULL_ADVISORY_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
+      SEAGULL_ADVISORY_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_ADVISORY_STORE_TLS: ${SEAGULL_ADVISORY_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
+    volumes:
+      - ../.local/store-principals/advisory-writer:/run/store/password:ro
     restart: unless-stopped
     <<: *hardening
 
@@ -669,12 +678,12 @@ services:
       SEAGULL_DETECTION_RULES: /etc/seagull/rules
       SEAGULL_CONTROL_TELEMETRY_STORE_ADDRESS: clickhouse:9000
       SEAGULL_CONTROL_TELEMETRY_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
-      SEAGULL_CONTROL_TELEMETRY_STORE_USER: ${SEAGULL_EVENT_STORE_USER:-seagull}
-      SEAGULL_CONTROL_TELEMETRY_STORE_PASSWORD: ${SEAGULL_EVENT_STORE_PASSWORD:-}
+      SEAGULL_CONTROL_TELEMETRY_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_CONTROL_TELEMETRY_STORE_TLS: ${SEAGULL_CONTROL_TELEMETRY_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
     volumes:
+      - ../.local/store-principals/control-api:/run/store/password:ro
       - ../.local/pki:/run/pki:ro
       - ../.local/signing:/run/signing:ro
       - ./policy.yml:/etc/seagull/policy.yml:ro
@@ -712,12 +721,12 @@ services:
       SEAGULL_QUERY_API_POLICY: /etc/seagull/policy.yml
       SEAGULL_QUERY_STORE_ADDRESS: clickhouse:9000
       SEAGULL_QUERY_STORE_DATABASE: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
-      SEAGULL_QUERY_STORE_USER: ${SEAGULL_EVENT_STORE_USER:-seagull}
-      SEAGULL_QUERY_STORE_PASSWORD: ${SEAGULL_EVENT_STORE_PASSWORD:-}
+      SEAGULL_QUERY_STORE_PASSWORD_FILE: /run/store/password
       SEAGULL_QUERY_STORE_TLS: ${SEAGULL_QUERY_STORE_TLS:-false}
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
     volumes:
+      - ../.local/store-principals/query-api:/run/store/password:ro
       - ../.local/pki:/run/pki:ro
       - ./policy.yml:/etc/seagull/policy.yml:ro
     restart: unless-stopped

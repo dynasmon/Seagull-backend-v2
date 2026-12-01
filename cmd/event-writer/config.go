@@ -48,5 +48,5 @@ func load(parser *config.Parser) (configuration, error) {
 // The first real secret in this repository, and so the first user of
 // `config.Secret` and the `_FILE` convention.
 func storeConfig(parser *config.Parser) clickhouse.Config {
-	return clickhouse.LoadConfig("SEAGULL_EVENT_STORE", parser)
+	return clickhouse.LoadConfig("SEAGULL_EVENT_STORE", parser, serviceName)
 }

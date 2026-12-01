@@ -41,7 +41,7 @@ func load(parser *config.Parser) (configuration, error) {
 		retryDelay:    parser.Duration("SEAGULL_INVENTORY_PROJECTOR_RETRY_DELAY", time.Second, 100*time.Millisecond, time.Minute),
 		maxRetryDelay: parser.Duration("SEAGULL_INVENTORY_PROJECTOR_RETRY_DELAY_MAX", 30*time.Second, time.Second, 10*time.Minute),
 
-		store: clickhouse.LoadConfig("SEAGULL_INVENTORY_STORE", parser),
+		store: clickhouse.LoadConfig("SEAGULL_INVENTORY_STORE", parser, serviceName),
 	}
 
 	return loaded, parser.Err()

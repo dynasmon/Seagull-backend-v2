@@ -121,5 +121,5 @@ func (c configuration) coherent() error {
 // The account it connects with should be able to read and nothing else: this
 // process answers questions and never changes the evidence it answers from.
 func storeConfig(parser *config.Parser) clickhouse.Config {
-	return clickhouse.LoadConfig("SEAGULL_QUERY_STORE", parser)
+	return clickhouse.LoadConfig("SEAGULL_QUERY_STORE", parser, serviceName)
 }

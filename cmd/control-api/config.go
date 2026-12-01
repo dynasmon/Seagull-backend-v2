@@ -133,7 +133,7 @@ func load(parser *config.Parser) (configuration, error) {
 		trackedCallers: parser.Int("SEAGULL_CONTROL_API_TRACKED_CALLERS", 4096, 1, 1_000_000),
 
 		alerts:    postgres.LoadConfig("SEAGULL_ALERT_STORE", parser),
-		telemetry: clickhouse.LoadConfig("SEAGULL_CONTROL_TELEMETRY_STORE", parser),
+		telemetry: clickhouse.LoadConfig("SEAGULL_CONTROL_TELEMETRY_STORE", parser, serviceName),
 
 		livenessHorizon: parser.Duration("SEAGULL_CONTROL_API_LIVENESS_HORIZON",
 			clickhouse.DefaultLivenessHorizon, time.Hour, 365*24*time.Hour),

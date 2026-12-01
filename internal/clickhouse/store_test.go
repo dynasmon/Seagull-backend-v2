@@ -14,7 +14,7 @@ func TestTheAnalyticalStoreUsesTLSByDefault(t *testing.T) {
 		return "", false
 	})
 
-	loaded := LoadConfig("SEAGULL_EVENT_STORE", parser)
+	loaded := LoadConfig("SEAGULL_EVENT_STORE", parser, "event-writer")
 
 	if err := parser.Err(); err != nil {
 		t.Fatal(err)

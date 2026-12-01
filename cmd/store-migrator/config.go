@@ -8,7 +8,11 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/log"
 )
 
-const serviceName = "store-migrator"
+const (
+	serviceName = "store-migrator"
+
+	administrator = "seagull"
+)
 
 type configuration struct {
 	logLevel  string
@@ -24,7 +28,7 @@ func load(parser *config.Parser) (configuration, error) {
 		logLevel:  parser.Enum("SEAGULL_LOG_LEVEL", "info", "debug", "info", "warn", "error"),
 		logFormat: parser.Enum("SEAGULL_LOG_FORMAT", log.FormatJSON, log.FormatJSON, log.FormatText),
 		wait:      parser.Duration("SEAGULL_MIGRATOR_WAIT", time.Minute, 0, time.Hour),
-		store:     clickhouse.LoadConfig("SEAGULL_EVENT_STORE", parser),
+		store:     clickhouse.LoadConfig("SEAGULL_EVENT_STORE", parser, administrator),
 	}
 
 	return loaded, parser.Err()

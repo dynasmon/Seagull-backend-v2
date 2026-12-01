@@ -9,6 +9,10 @@
 > a feed sync that makes a feed fresh, at the end of its first read or of a gap
 > longer than the freshness bound, assesses whole every asset the feed covers,
 > so the recovery this record left to each asset's next inventory happens at once.
+>
+> Amended by [ADR 61](0061-a-component-reaches-the-store-as-itself-and-is-held-to-its-grant.md):
+> the matcher's credential reads alone in development as in a deployment, its
+> user made by `store-migrator` rather than reused from the stores' user.
 
 ## Context
 

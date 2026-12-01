@@ -50,6 +50,7 @@ not. The agent is released separately, and the messages the two exchange live in
 - **Hunting and asset reads**: events, detections, inventory, findings and advisories, read only and within the tenants the policy grants. [ADR 13](docs/decisions/0013-a-query-is-a-scope-a-window-and-a-question.md), [47](docs/decisions/0047-the-query-plane-decides-by-the-policy-and-a-certificate-organisation-authorises-nothing.md), [59](docs/decisions/0059-the-read-plane-lists-what-an-asset-has-and-what-is-wrong-with-it.md)
 - **Access control**: certificate login, short sessions, typed permissions on every route, deny by default, grants scoped to the platform or to named tenants. [ADR 14](docs/decisions/0014-a-token-says-who-and-the-policy-says-what.md), [50](docs/decisions/0050-a-grant-reaches-the-platform-or-the-tenants-it-names.md)
 - **Backbone principals**: every process reaches Redpanda as itself, held to its own ACL grant. [ADR 60](docs/decisions/0060-a-component-reaches-the-backbone-as-itself-and-is-held-to-its-grant.md)
+- **Store users**: every process reaches ClickHouse as its own user, which reads the tables its code reads and adds to the ones it writes, and nothing else; only the audit writer adds to the audit trail. [ADR 61](docs/decisions/0061-a-component-reaches-the-store-as-itself-and-is-held-to-its-grant.md)
 - **Agent registry**: register, activate, disable, revoke and decommission agents. The gateway enforces a revocation within 30 seconds without a database lookup and admits only the certificate in force. [ADR 24](docs/decisions/0024-an-agent-is-registered-by-the-control-plane-and-refused-by-the-gateway.md), [26](docs/decisions/0026-an-agent-sends-into-the-tenant-it-was-registered-in.md), [46](docs/decisions/0046-a-revocation-is-enforced-within-the-bound-a-gateway-confirms-its-roster-by.md), [58](docs/decisions/0058-a-listener-admits-an-agent-only-on-the-certificate-in-force.md)
 - **Agent certificates**: the control plane signs and renews them. [ADR 25](docs/decisions/0025-the-platform-signs-the-identity-it-binds.md)
 - **Agent policies and assessments**: policies signed off the platform change how agents run and which host checks they assess. [ADR 29](docs/decisions/0029-an-agent-policy-is-signed-off-the-platform.md), [33](docs/decisions/0033-a-posture-is-the-newest-assessment-of-checks-an-operator-signed.md)
@@ -110,6 +111,7 @@ Requires Docker with the Compose plugin, Go 1.26 and OpenSSL.
 ```bash
 make dev-pki        # development authorities and certificates, in .local/pki
 make dev-audit-key  # the key audit-writer seals the audit trail with, in .local/audit-signing
+make dev-store-principals # one store password per component, in .local/store-principals
 make up             # build and start the backbone, the stores and every process
 make verify         # lint, module graph, tests, race detector
 make down           # stop everything and drop its state

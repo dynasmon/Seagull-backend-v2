@@ -64,5 +64,23 @@ func migrate(ctx context.Context) error {
 		slog.String("database", settings.store.Database),
 		slog.Int("applied", len(applied)),
 	)
+
+	grants := clickhouse.Grants()
+	secrets, err := passwords(settings.principals, grants)
+	if err != nil {
+		return err
+	}
+	changed, err := migrator.ApplyGrants(ctx, grants, secrets)
+	for _, change := range changed {
+		logger.Info("store_principals_changed", slog.String("change", change))
+	}
+	if err != nil {
+		return err
+	}
+	logger.Info("store_principals_current",
+		slog.String("database", settings.store.Database),
+		slog.Int("components", len(grants)),
+		slog.Int("changes", len(changed)),
+	)
 	return nil
 }

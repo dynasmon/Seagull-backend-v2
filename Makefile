@@ -4,9 +4,11 @@ MODULE := github.com/dynasmon/Seagull-backend-v2
 DIST ?= dist
 PKI ?= .local/pki
 AUDIT_SIGNING ?= .local/audit-signing
+STORE_PRINCIPALS ?= .local/store-principals
 HOSTS ?= localhost,127.0.0.1
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_TEST := docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml
+STORE_COMPONENTS := event-writer detection-writer inventory-projector status-projector assessment-projector agent-finding-writer advisory-writer finding-writer vulnerability-matcher audit-writer query-api control-api
 COMPONENTS := ingest-gateway control-api query-api analysis-engine event-writer detection-writer alert-writer inventory-projector status-projector fleet-judge agent-finding-writer assessment-projector advisory-importer advisory-writer finding-writer vulnerability-matcher audit-writer store-migrator backbone-migrator control-migrator
 VERSION ?= dev
 REVISION ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
@@ -22,7 +24,7 @@ SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
         test-load test-alerts record-agent-answers record-starting-rules bench build images scan-images \
-        scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key up \
+        scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         upgrade-backbone down logs clean verify
 
 help:
@@ -46,6 +48,7 @@ help:
 	@echo "dev-pki             mint development certificates into $(PKI) for HOSTS, keeping what still serves"
 	@echo "rotate-dev-pki      mint new development authorities, which every enrolled agent stops trusting"
 	@echo "dev-audit-key       generate the development key audit-writer seals the trail with into $(AUDIT_SIGNING), once"
+	@echo "dev-store-principals generate one store password per component into $(STORE_PRINCIPALS), once"
 	@echo "up                  start the local stack"
 	@echo "upgrade-backbone    stop the local stack and walk its backbone volume up every Redpanda release it missed"
 	@echo "down                stop the local stack and drop its volumes"
@@ -189,7 +192,15 @@ dev-audit-key:
 	@openssl pkey -in $(AUDIT_SIGNING)/signing-key.pem -pubout -out $(AUDIT_SIGNING)/public-key.pem
 	@echo "audit signing key   $(AUDIT_SIGNING)/signing-key.pem (public half $(AUDIT_SIGNING)/public-key.pem)"
 
-up: dev-pki dev-audit-key
+dev-store-principals:
+	@mkdir -p $(STORE_PRINCIPALS) && chmod 700 $(STORE_PRINCIPALS)
+	@for component in $(STORE_COMPONENTS); do \
+	  [ -s $(STORE_PRINCIPALS)/$$component ] || \
+	    (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $(STORE_PRINCIPALS)/$$component) || exit 1; \
+	done
+	@echo "store principals    $(STORE_PRINCIPALS), one password for each of the $(words $(STORE_COMPONENTS)) components that reach the store"
+
+up: dev-pki dev-audit-key dev-store-principals
 	@mkdir -p .local/signing
 	SEAGULL_REVISION=$(REVISION) SEAGULL_RUNTIME_USER="$$(id -u):$$(id -g)" $(COMPOSE) up -d --build
 

@@ -49,18 +49,21 @@ func (p privilege) String() string {
 }
 
 func (g Grant) privileges(database string) []privilege {
-	wanted := make([]privilege, 0, len(g.Reads)+len(g.Inserts))
+	wanted := make([]privilege, 0, len(g.Reads)+len(g.Inserts)+len(g.Deletes))
 	for _, table := range g.Reads {
 		wanted = append(wanted, privilege{access: "SELECT", database: database, table: table})
 	}
 	for _, table := range g.Inserts {
 		wanted = append(wanted, privilege{access: "INSERT", database: database, table: table})
 	}
+	for _, table := range g.Deletes {
+		wanted = append(wanted, privilege{access: "ALTER DELETE", database: database, table: table})
+	}
 	return wanted
 }
 
 func (g Grant) tables() []string {
-	named := slices.Concat(g.Reads, g.Inserts)
+	named := slices.Concat(g.Reads, g.Inserts, g.Deletes)
 	slices.Sort(named)
 	return slices.Compact(named)
 }

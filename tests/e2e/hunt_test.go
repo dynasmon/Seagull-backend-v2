@@ -52,6 +52,9 @@ roles:
   - name: keeper
     description: reads what assets have and what is wrong with them
     permissions: [inventory:read, vulnerabilities:read]
+  - name: auditor
+    description: reads and verifies the audit trail
+    permissions: [audit:read]
 bindings:
   - subject: analyst-01
     roles: [analyst]
@@ -69,6 +72,14 @@ bindings:
     roles: [keeper]
     scope: tenant
     tenants: [acme]
+  - subject: auditor-acme
+    roles: [auditor]
+    scope: tenant
+    tenants: [acme]
+  - subject: auditor-platform
+    roles: [auditor]
+    scope: platform
+    tenants: [acme]
 `
 
 type queryPlane struct {
@@ -76,6 +87,7 @@ type queryPlane struct {
 	authority *devpki.Authority
 	store     *answering
 	held      *holding
+	trail     *keptTrail
 	audited   *auditedTopic
 	stopped   chan error
 }
@@ -161,6 +173,18 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		t.Fatalf("build lister: %v", err)
 	}
 
+	trail := newKeptTrail(t)
+	auditor, err := hunt.NewAuditor(hunt.AuditorOptions{
+		Trail:    trail,
+		Compiler: compiler,
+		Key:      trail.public(),
+		Metrics:  instruments,
+		Logger:   platform.Logger(),
+	})
+	if err != nil {
+		t.Fatalf("build auditor: %v", err)
+	}
+
 	audited := &auditedTopic{}
 	held, err := hunt.NewCapacity(16)
 	if err != nil {
@@ -173,6 +197,7 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		Grants:          policy,
 		Hunter:          hunter,
 		Lister:          lister,
+		Auditor:         auditor,
 		Capacity:        held,
 		Trail:           audited,
 		Metrics:         instruments,
@@ -195,6 +220,7 @@ func startQueryAPI(t *testing.T, store *answering) *queryPlane {
 		authority: authority,
 		store:     store,
 		held:      shelf,
+		trail:     trail,
 		audited:   audited,
 		stopped:   make(chan error, 1),
 	}

@@ -17,7 +17,7 @@ func environment(t *testing.T, set map[string]string) *config.Parser {
 		"SEAGULL_BACKBONE_BROKERS":        "127.0.0.1:9092",
 		"SEAGULL_BACKBONE_SASL_MECHANISM": "none",
 	}
-	for _, key := range []string{"SEAGULL_QUERY_API_TLS_CERT", "SEAGULL_QUERY_API_TLS_KEY", "SEAGULL_QUERY_API_CALLER_CA", "SEAGULL_QUERY_API_POLICY"} {
+	for _, key := range []string{"SEAGULL_QUERY_API_TLS_CERT", "SEAGULL_QUERY_API_TLS_KEY", "SEAGULL_QUERY_API_CALLER_CA", "SEAGULL_QUERY_API_POLICY", "SEAGULL_QUERY_API_AUDIT_PUBLIC_KEY"} {
 		path := filepath.Join(t.TempDir(), key)
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatalf("write %s: %v", key, err)

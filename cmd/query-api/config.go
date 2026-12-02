@@ -24,6 +24,7 @@ type configuration struct {
 	keyFile         string
 	callerCAFile    string
 	policyFile      string
+	auditKeyFile    string
 
 	readTimeout  time.Duration
 	writeTimeout time.Duration
@@ -59,6 +60,7 @@ func load(parser *config.Parser) (configuration, error) {
 		keyFile:         parser.RequiredFilePath("SEAGULL_QUERY_API_TLS_KEY"),
 		callerCAFile:    parser.RequiredFilePath("SEAGULL_QUERY_API_CALLER_CA"),
 		policyFile:      parser.RequiredFilePath("SEAGULL_QUERY_API_POLICY"),
+		auditKeyFile:    parser.RequiredFilePath("SEAGULL_QUERY_API_AUDIT_PUBLIC_KEY"),
 
 		readTimeout:  parser.Duration("SEAGULL_QUERY_API_READ_TIMEOUT", 15*time.Second, time.Second, 5*time.Minute),
 		writeTimeout: parser.Duration("SEAGULL_QUERY_API_WRITE_TIMEOUT", 60*time.Second, time.Second, 10*time.Minute),

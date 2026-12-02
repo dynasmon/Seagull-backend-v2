@@ -17,6 +17,7 @@ type ServerOptions struct {
 	Grants          Grants
 	Hunter          *Hunter
 	Lister          *Lister
+	Auditor         *Auditor
 	Capacity        *Capacity
 	Limiter         *ratelimit.Limiter
 	Trail           Trail
@@ -40,6 +41,9 @@ func NewServer(options ServerOptions) (*httpx.Server, error) {
 	if options.Lister == nil {
 		return nil, errors.New("the query listener needs a lister for what the platform holds now")
 	}
+	if options.Auditor == nil {
+		return nil, errors.New("the query listener needs an auditor for the audit trail")
+	}
 	if options.Instrumentation == nil {
 		return nil, errors.New("the hunt listener shares the process http instrumentation")
 	}
@@ -61,12 +65,16 @@ func NewServer(options ServerOptions) (*httpx.Server, error) {
 		{FindingHistory, http.MethodPost + " " + FindingHistoryPath, "vulnerability_finding_history"},
 		{Assessments, http.MethodPost + " " + AssessmentsPath, "vulnerability_assessments"},
 		{Advisories, http.MethodPost + " " + AdvisoriesPath, "vulnerability_advisories"},
+		{AuditEntries, http.MethodPost + " " + AuditEntriesPath, "audit_entries"},
+		{AuditCheckpoints, http.MethodPost + " " + AuditCheckpointsPath, "audit_checkpoints"},
+		{AuditVerification, http.MethodPost + " " + AuditVerificationPath, "audit_verification"},
 	}
 	for _, entry := range routes {
 		handler, err := NewHandler(entry.route, HandlerOptions{
 			Grants:       options.Grants,
 			Hunter:       options.Hunter,
 			Lister:       options.Lister,
+			Auditor:      options.Auditor,
 			Capacity:     options.Capacity,
 			Limiter:      options.Limiter,
 			Trail:        options.Trail,

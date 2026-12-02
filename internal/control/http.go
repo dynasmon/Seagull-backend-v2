@@ -218,6 +218,7 @@ var resources = map[authz.Resource]controlv1.Resource{
 	authz.Policies:   controlv1.Resource_RESOURCE_POLICIES,
 	authz.Sessions:   controlv1.Resource_RESOURCE_SESSIONS,
 	authz.Releases:   controlv1.Resource_RESOURCE_RELEASES,
+	authz.Audit:      controlv1.Resource_RESOURCE_AUDIT,
 
 	authz.Inventory:       controlv1.Resource_RESOURCE_INVENTORY,
 	authz.Vulnerabilities: controlv1.Resource_RESOURCE_VULNERABILITIES,

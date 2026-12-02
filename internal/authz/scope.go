@@ -28,6 +28,7 @@ var reach = map[Resource]map[Action]Scope{
 	Policies:   {Read: Platform, Write: Platform, Delete: Platform},
 	Sessions:   {Read: Platform, Write: Platform, Delete: Platform},
 	Releases:   {Read: Platform, Write: Platform, Delete: Platform},
+	Audit:      {Read: Tenant, Write: Platform, Delete: Platform},
 
 	Inventory:       {Read: Tenant, Write: Tenant, Delete: Tenant},
 	Vulnerabilities: {Read: Tenant, Write: Tenant, Delete: Tenant},

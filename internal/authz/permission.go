@@ -20,12 +20,13 @@ const (
 	Policies   Resource = "policies"
 	Sessions   Resource = "sessions"
 	Releases   Resource = "releases"
+	Audit      Resource = "audit"
 
 	Inventory       Resource = "inventory"
 	Vulnerabilities Resource = "vulnerabilities"
 )
 
-var resources = []Resource{Events, Detections, Rulesets, Alerts, Incidents, Agents, Policies, Sessions, Releases, Inventory, Vulnerabilities}
+var resources = []Resource{Events, Detections, Rulesets, Alerts, Incidents, Agents, Policies, Sessions, Releases, Audit, Inventory, Vulnerabilities}
 
 func (r Resource) Valid() bool { return slices.Contains(resources, r) }
 

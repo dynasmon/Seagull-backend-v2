@@ -48,6 +48,7 @@ roles:
       - alerts:delete
       - alerts:read
       - alerts:write
+      - audit:read
       - detections:read
       - events:read
       - incidents:delete
@@ -67,6 +68,7 @@ roles:
       - alerts:delete
       - alerts:read
       - alerts:write
+      - audit:read
       - detections:read
       - events:read
       - incidents:delete

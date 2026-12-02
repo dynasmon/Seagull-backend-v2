@@ -181,6 +181,8 @@ func (h *Hunter) VerifySchema(ctx context.Context) error {
 		{findingAssessmentTable, findingAssessmentColumns},
 		{advisoryTable, advisoryColumns},
 		{affectedTable, affectedColumns},
+		{auditEntriesTable, auditEntryColumns},
+		{auditCheckpointsTable, auditCheckpointColumns},
 	} {
 		if err := columnsPresent(ctx, h.connection, h.database, read.table, read.columns); err != nil {
 			return err

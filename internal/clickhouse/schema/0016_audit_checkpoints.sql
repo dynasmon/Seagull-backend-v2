@@ -8,14 +8,14 @@
 --
 -- A MergeTree, as audit_entries is and for the same reason: two checkpoints at
 -- one sequence are kept, never chosen between. Writers that raced over one
--- batch leave two true ones, and a reader goes on from the earliest signed;
--- anything else is evidence a merge must not erase. A retried insert of the
--- same checkpoints is one block.
+-- batch leave two true ones, and the chain goes on from the furthest pruned,
+-- then the earliest signed; anything else is evidence a merge must not erase.
+-- A retried insert of the same checkpoints is one block.
 --
--- No TTL and no PARTITION BY: a pruned range of a chain is verified from the
--- checkpoint that sealed it, and the chain from its newest, so a checkpoint
--- leaves only with the chain it seals. signed_at keeps the nanoseconds it was
--- signed with, since the signature covers them.
+-- No TTL and no PARTITION BY: a chain is verified from its newest checkpoint
+-- back to the one it was pruned through, so a checkpoint leaves only once
+-- audit-writer has pruned the chain past it. signed_at keeps the nanoseconds
+-- it was signed with, since the signature covers them.
 
 CREATE TABLE IF NOT EXISTS audit_checkpoints
 (

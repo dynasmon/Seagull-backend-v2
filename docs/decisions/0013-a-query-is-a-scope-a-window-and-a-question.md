@@ -16,6 +16,12 @@
 > scope and a question and no window, under the same admission, cursor and
 > budget; its connection is one reader of the analytical store, not the only one.
 
+> Amended by [ADR 62](0062-the-audit-trail-is-a-chain-per-tenant-made-from-a-topic-by-its-one-writer.md):
+> the read plane still writes no store, and it publishes the record of every
+> question it answers to `security.audit` before the answer leaves, refusing to
+> answer one it could not record; it also reads the audit trail, under
+> `audit:read`.
+
 ## Context
 
 [ADR 12](0012-storage-is-owned-per-workload.md) made the store a materialisation

@@ -1,5 +1,10 @@
 # 61. A component reaches the store as itself and is held to its grant: the migrator makes its user from a directory of passwords, grants it the tables its code reads and the ones it adds to and nothing else, and only the audit writer adds to the trail
 
+> Amended by [ADR 62](0062-the-audit-trail-is-a-chain-per-tenant-made-from-a-topic-by-its-one-writer.md):
+> `audit-writer` also removes rows from `audit_entries` and `audit_checkpoints`,
+> through a range of a chain it sealed as pruned after the chain verified, the one
+> removal any component is granted; `query-api` reads both tables.
+
 ## Context
 
 Every process reached ClickHouse as the one user the store's image is bootstrapped

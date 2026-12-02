@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/auditstore"
@@ -15,6 +16,11 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/run"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/service"
+)
+
+const (
+	firstVerification = time.Minute
+	verificationPage  = 4096
 )
 
 func main() {
@@ -113,11 +119,12 @@ func writer(ctx context.Context) error {
 	}
 	defer refused.Close()
 
+	instruments := auditstore.NewMetrics(platform.Metrics())
 	component, err := auditstore.NewWriter(auditstore.WriterOptions{
 		Source:        source{consumer: consumer},
 		Store:         store,
 		Quarantine:    quarantine{topic: refused},
-		Metrics:       auditstore.NewMetrics(platform.Metrics()),
+		Metrics:       instruments,
 		Logger:        platform.Logger(),
 		SigningKey:    signingKey,
 		WriteTimeout:  settings.store.Timeout,
@@ -128,9 +135,24 @@ func writer(ctx context.Context) error {
 		return err
 	}
 
+	keeper, err := auditstore.NewKeeper(auditstore.KeeperOptions{
+		Store:       store,
+		Metrics:     instruments,
+		Logger:      platform.Logger(),
+		SigningKey:  signingKey,
+		Interval:    settings.verifyInterval,
+		FirstPass:   firstVerification,
+		Retention:   settings.retention,
+		PageRecords: verificationPage,
+		Timeout:     settings.store.Timeout,
+	})
+	if err != nil {
+		return err
+	}
+
 	platform.Health().Register("audit-store", store.Ping)
 	platform.Health().Register("backbone", consumer.Ping)
-	platform.Add(component)
+	platform.Add(component, keeper)
 
 	platform.Logger().Info("audit_writer_configured",
 		slog.String("topic", settings.topology.Audit.Name),
@@ -139,6 +161,8 @@ func writer(ctx context.Context) error {
 		slog.Int("batch_records", settings.batchRecords),
 		slog.String("store_database", settings.store.Database),
 		slog.String("signing_key_id", hex.EncodeToString(audit.KeyID(signingKey.Public().(ed25519.PublicKey)))),
+		slog.Duration("retention", settings.retention),
+		slog.Duration("verify_interval", settings.verifyInterval),
 	)
 
 	return platform.Run(ctx)

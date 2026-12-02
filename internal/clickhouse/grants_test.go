@@ -87,11 +87,24 @@ func TestOnlyTheAuditWriterWritesTheAuditTrail(t *testing.T) {
 	}
 }
 
+func TestOnlyTheAuditWriterRemovesAndOnlyFromTheTrail(t *testing.T) {
+	for _, grant := range Grants() {
+		switch {
+		case grant.Component == AuditWriter:
+			if !slices.Equal(grant.Deletes, []string{"audit_entries", "audit_checkpoints"}) {
+				t.Errorf("the audit writer removes from %v, want the trail it prunes", grant.Deletes)
+			}
+		case len(grant.Deletes) > 0:
+			t.Errorf("%s removes from %v", grant.Component, grant.Deletes)
+		}
+	}
+}
+
 func TestTheReadPlaneTheControlPlaneAndTheMatcherWriteNothing(t *testing.T) {
 	for _, grant := range Grants() {
 		switch grant.Component {
 		case QueryAPI, ControlAPI, VulnerabilityMatcher:
-			if len(grant.Inserts) > 0 || len(grant.Reads) == 0 {
+			if len(grant.Inserts) > 0 || len(grant.Deletes) > 0 || len(grant.Reads) == 0 {
 				t.Errorf("%s inserts into %v and reads %v", grant.Component, grant.Inserts, grant.Reads)
 			}
 		}

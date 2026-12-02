@@ -128,6 +128,8 @@ func supersedes(checkpoint, held *auditv1.Checkpoint) bool {
 	switch {
 	case checkpoint.GetSequence() != held.GetSequence():
 		return checkpoint.GetSequence() > held.GetSequence()
+	case checkpoint.GetPrunedThrough() != held.GetPrunedThrough():
+		return checkpoint.GetPrunedThrough() > held.GetPrunedThrough()
 	case !checkpoint.GetSignedAt().AsTime().Equal(held.GetSignedAt().AsTime()):
 		return checkpoint.GetSignedAt().AsTime().Before(held.GetSignedAt().AsTime())
 	default:

@@ -1,9 +1,11 @@
 package clickhouse
 
 // A component reaches the store as itself: its user is its name, and what it may
-// do there is its grant. A grant reads with SELECT and writes with INSERT, and
-// nothing else: no component alters, deletes, truncates, drops or optimizes, and
-// none administers, because the schema, its rebuilds and the users are the
+// do there is its grant. A grant reads with SELECT and writes with INSERT. Only
+// the audit writer removes anything, the entries and checkpoints of a chain a
+// retention pruned, with ALTER DELETE: it already holds the key that seals the
+// trail. No component alters, truncates, drops or optimizes, and none
+// administers, because the schema, its rebuilds and the users are the
 // migrator's.
 type Component string
 
@@ -26,6 +28,7 @@ type Grant struct {
 	Component Component
 	Reads     []string
 	Inserts   []string
+	Deletes   []string
 }
 
 // What each component's adapters ask of the store, and only that. A component
@@ -48,11 +51,12 @@ func Grants() []Grant {
 			Component: AuditWriter,
 			Reads:     []string{ledger, auditEntriesTable, auditCheckpointsTable},
 			Inserts:   []string{auditEntriesTable, auditCheckpointsTable},
+			Deletes:   []string{auditEntriesTable, auditCheckpointsTable},
 		},
 		{
 			Component: QueryAPI,
 			Reads: []string{ledger, table, detectionTable, inventoryTable, scanTable,
-				findingTable, findingAssessmentTable, advisoryTable, affectedTable},
+				findingTable, findingAssessmentTable, advisoryTable, affectedTable, auditEntriesTable, auditCheckpointsTable},
 		},
 		{Component: ControlAPI, Reads: []string{table, statusTable, assessmentTable, agentFindingsTable}},
 	}

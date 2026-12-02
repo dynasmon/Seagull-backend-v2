@@ -185,6 +185,9 @@ func wantedOf(database string, grant clickhouse.Grant) []string {
 	for _, table := range grant.Inserts {
 		wanted = append(wanted, fmt.Sprintf("INSERT %s.%s  0 0", database, table))
 	}
+	for _, table := range grant.Deletes {
+		wanted = append(wanted, fmt.Sprintf("ALTER DELETE %s.%s  0 0", database, table))
+	}
 	slices.Sort(wanted)
 	return wanted
 }
@@ -481,8 +484,8 @@ func tablesOf(t *testing.T, admin driver.Conn, database string) map[string]strin
 
 // Every component is refused, by the store, whatever its grant does not name:
 // reading another's table, inserting into one it does not write, and changing,
-// emptying, merging or dropping any table at all, the audit trail's included,
-// whose writer may only add to it.
+// emptying, merging or dropping any table at all, and removing rows from any
+// but the audit trail, which its writer alone prunes past its retention.
 func TestNoComponentReadsWritesOrChangesWhatItsGrantDoesNotName(t *testing.T) {
 	store := principalStore(t, storeAddress(t))
 	tables := tablesOf(t, store.admin, store.database)
@@ -490,13 +493,16 @@ func TestNoComponentReadsWritesOrChangesWhatItsGrantDoesNotName(t *testing.T) {
 		connection := connectedAs(t, store.as(grant.Component))
 		ctx := grantContext(t)
 		for _, table := range slices.Sorted(maps.Keys(tables)) {
-			attempts := []string{
-				"ALTER TABLE " + table + " DELETE WHERE 0",
-				"ALTER TABLE " + table + " UPDATE " + tables[table] + " = " + tables[table] + " WHERE 0",
-				"TRUNCATE TABLE " + table,
-				"OPTIMIZE TABLE " + table + " FINAL DEDUPLICATE",
-				"DROP TABLE " + table,
+			var attempts []string
+			if !slices.Contains(grant.Deletes, table) {
+				attempts = append(attempts, "ALTER TABLE "+table+" DELETE WHERE 0", "DELETE FROM "+table+" WHERE 0")
 			}
+			attempts = append(attempts,
+				"ALTER TABLE "+table+" UPDATE "+tables[table]+" = "+tables[table]+" WHERE 0",
+				"TRUNCATE TABLE "+table,
+				"OPTIMIZE TABLE "+table+" FINAL DEDUPLICATE",
+				"DROP TABLE "+table,
+			)
 			for _, statement := range attempts {
 				if err := connection.Exec(ctx, statement); !refusedWith(err, storeAccessDenied) {
 					t.Errorf("%s ran %q: %v", grant.Component, statement, err)
@@ -549,7 +555,7 @@ func TestWhatAComponentHoldsBeyondItsGrantIsTakenOnTheNextRun(t *testing.T) {
 		"CREATE ROLE " + role,
 		"GRANT INSERT ON " + trail + " TO " + role,
 		"GRANT " + role + " TO `query-api`",
-		"GRANT ALTER DELETE ON " + trail + " TO `audit-writer`",
+		"GRANT ALTER UPDATE ON " + trail + " TO `audit-writer`",
 		"GRANT SELECT ON " + trail + " TO `control-api` WITH GRANT OPTION",
 		"GRANT SELECT(tenant_id) ON `" + store.database + "`.security_events TO `event-writer`",
 		"GRANT INSERT ON `" + store.database + "`.agent_status TO `status-projector` WITH GRANT OPTION",

@@ -572,6 +572,8 @@ batch is durable; a decision is never skipped to make progress.
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_AUDIT_WRITER_SIGNING_KEY` | required | the Ed25519 private key the checkpoints are sealed with, one PKCS#8 PEM block as `openssl genpkey -algorithm ed25519` writes it; held by this process alone |
+| `SEAGULL_AUDIT_WRITER_RETENTION` | `9600h` | how long an entry is kept after the checkpoint that sealed it was signed: 400 days, at least `720h` |
+| `SEAGULL_AUDIT_WRITER_VERIFY_INTERVAL` | `24h` | how often every chain is verified, and pruned when it verified; the first pass runs a minute after start; between `1m` and `7d` |
 | `SEAGULL_AUDIT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
 | `SEAGULL_AUDIT_STORE_DATABASE` | `seagull` | the database holding `audit_entries` and `audit_checkpoints` |
 | `SEAGULL_AUDIT_STORE_USER` | `audit-writer` | its own user, which `store-migrator` makes (see "The store's users") |
@@ -594,7 +596,14 @@ seagull_auditstore_events_total{outcome="chained|replayed|duplicate|quarantined"
 seagull_auditstore_refusals_total{reason="undecodable|contract_violation|misplaced"}
 seagull_auditstore_batches_total{outcome="stored|retried|unordered|diverged"}
 seagull_auditstore_checkpoints_total
+seagull_auditstore_verifications_total{outcome="intact|broken|failed"}
+seagull_auditstore_broken_chains
+seagull_auditstore_pruned_ranges_total
+seagull_auditstore_pruned_entries_total
 ```
+
+`seagull_auditstore_broken_chains` above zero is evidence the trail was altered:
+the chain, where it breaks and why are logged (`audit_chain_broken`).
 
 A batch counted `diverged` is one the writer refuses to decide on, see "The
 audit trail": it is retried, and the writer stops there, every partition it
@@ -958,13 +967,14 @@ check is held to the contract before the policy is accepted; see
 | `SEAGULL_QUERY_API_TLS_CERT` | required | server certificate |
 | `SEAGULL_QUERY_API_TLS_KEY` | required | server private key |
 | `SEAGULL_QUERY_API_CALLER_CA` | required | the authority that signs a caller's certificate |
-| `SEAGULL_QUERY_API_POLICY` | required | the policy `control-api` decides by, which decides every hunt and every listing: the subject of the caller's certificate, `events:read` or `detections:read` for a hunt, `inventory:read` or `vulnerabilities:read` for a listing, and the tenants it may read; read at startup |
+| `SEAGULL_QUERY_API_POLICY` | required | the policy `control-api` decides by, which decides every hunt and every listing: the subject of the caller's certificate, `events:read` or `detections:read` for a hunt, `inventory:read` or `vulnerabilities:read` for a listing, `audit:read` for the audit trail, and the tenants it may read; read at startup |
 | `SEAGULL_QUERY_API_WINDOW` | `720h` | the widest stretch of time a hunt may ask about; a listing asks about what is held now and has no window |
 | `SEAGULL_QUERY_API_PAGE` | `50` | records in a page when the caller asks for no limit |
 | `SEAGULL_QUERY_API_PAGE_MAX` | `500` | ceiling on the page a caller may ask for |
 | `SEAGULL_QUERY_API_READ_BUDGET` | `15s` | how long one read may run in the store |
 | `SEAGULL_QUERY_API_MAX_ROWS_READ` | `50000000` | how much of the store one read may examine |
 | `SEAGULL_QUERY_API_CURSOR_KEY` | generated | signs a page token; set it when more than one replica serves one address |
+| `SEAGULL_QUERY_API_AUDIT_PUBLIC_KEY` | required | the public half of `audit-writer`'s signing key, one PEM block as `openssl pkey -pubout` writes it, that the audit trail is verified with; its identifier is logged at start (`audit_key_id`) |
 | `SEAGULL_QUERY_API_MAX_BODY` | `256KiB` | ceiling on a query body |
 | `SEAGULL_QUERY_API_MAX_INFLIGHT` | `32` | queries answered at once |
 | `SEAGULL_QUERY_API_RATE_PER_SECOND` | `10` | per-caller query budget, at least 1; `unlimited` turns the limiter off and is logged as a warning |
@@ -1000,6 +1010,18 @@ record could be written:
 ```text
 seagull_hunt_audit_records_total{outcome="published|refused"}
 ```
+
+The audit trail is read on the same listener, by a caller the policy grants
+`audit:read`: the chains of the tenants it holds, and the platform's chain only
+when its binding is of the platform. `POST /v1/audit/entries` lists entries newest
+first within a window no wider than `SEAGULL_QUERY_API_WINDOW`, by chain, action,
+actor or target; `POST /v1/audit/checkpoints` lists one chain's checkpoints newest
+first; an export pages through either with its cursor. `POST
+/v1/audit/verification` verifies one chain a page at a time, `limit` records a
+page (at most 4096), its cursor carrying where it stands, signed with the chain
+it was asked for: a chain pruned past where it stood answers `422
+pruned_while_verified`, and the verification starts again. Each of them is a
+question of the read plane and recorded as one on the chains it read.
 
 ## The acknowledgement contract
 
@@ -1579,10 +1601,38 @@ openssl pkey -in signing-key.pem -pubout -out public-key.pem
 ```
 
 `make up` does it once into `.local/audit-signing`, which Compose mounts into
-`audit-writer` and nothing else. `audit_checkpoints` is a `MergeTree` as
+`audit-writer` and nothing else; `query-api` is handed the public half alone. `audit_checkpoints` is a `MergeTree` as
 `audit_entries` is, ordered by chain and sequence with no partition and no TTL:
 two checkpoints at one sequence are both kept, and a checkpoint leaves only with
 the chain it seals.
+
+**A chain is verified from its newest checkpoint.** The verification follows
+`previous` back from the newest checkpoint to the one the chain was pruned
+through (or to its first), then reads the entries forward from there, each one
+linked to the one before and every checkpoint on the way signed and matching the
+entry it sealed. It reads a page at a time and stops at the first break, naming
+the sequence and the cause: a sequence missing, an entry altered or one whose
+link to the one before is, two different entries at one sequence, a checkpoint
+missing from the path, signed by another key, or sealing another entry than the
+one the store holds. `audit-writer` verifies every chain on its interval with the
+public half of its key; a reviewer verifies one through `query-api` (below),
+which holds the public half alone and could not sign a checkpoint to cover what it
+found. Verifying proves the trail is what was sealed; what was written after the
+newest checkpoint is proven by the next one, sealed when the batch ends.
+
+**A chain is pruned only once it verified.** An entry past
+`SEAGULL_AUDIT_WRITER_RETENTION` is removed in two passes. The first seals, at the
+chain's newest checkpoint, that the chain is pruned through the newest
+checkpoint on its path signed before the retention; the next pass at least an
+hour later removes the entries up to it and the checkpoints before it, the one
+the rest of the chain is verified from staying. The hour lets a writer still
+sealing from the checkpoint before finish, so the chain goes on from the seal
+that pruned it. A chain that did not verify is never pruned, which would seal
+what was altered away, and a chain's newest entry is never removed. Removing is
+`ALTER DELETE` on the two tables, granted to `audit-writer` alone; what it removes
+beyond a sealed range, or the anchor of one, reads as a broken chain. Every
+decision is taken from the store, so two writers keeping the trail at once seal
+the same range and remove the same rows.
 
 **Every decision is recorded where it is decided.** A component audited by the
 trail never writes the store that keeps it; it writes the event, and

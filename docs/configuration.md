@@ -1570,9 +1570,9 @@ entries and its checkpoints seals them when the batch is delivered again. A
 checkpoint is never signed earlier than the one it follows, whatever the clock
 says. A writer that lost its partition and has not noticed may seal records its
 successor also sealed: both checkpoints are true and signed, and the chain goes on
-from the newest (the highest sequence, then the earliest signed), so a chain's
-checkpoints are verified by following `previous` back from its newest. One left
-off that path, which only such a race leaves, is held to its signature and its
+from the newest (the highest sequence, then the furthest pruned, then the
+earliest signed), so a chain's checkpoints are verified by following `previous`
+back from its newest. One left off that path, which only such a race leaves, is held to its signature and its
 digest like any other, and is superseded rather than forged.
 
 **A chain is never extended from behind where it was sealed.** The writer reads
@@ -1603,8 +1603,8 @@ openssl pkey -in signing-key.pem -pubout -out public-key.pem
 `make up` does it once into `.local/audit-signing`, which Compose mounts into
 `audit-writer` and nothing else; `query-api` is handed the public half alone. `audit_checkpoints` is a `MergeTree` as
 `audit_entries` is, ordered by chain and sequence with no partition and no TTL:
-two checkpoints at one sequence are both kept, and a checkpoint leaves only with
-the chain it seals.
+two checkpoints at one sequence are both kept, and a checkpoint leaves only once
+the chain is pruned past it.
 
 **A chain is verified from its newest checkpoint.** The verification follows
 `previous` back from the newest checkpoint to the one the chain was pruned
@@ -1662,6 +1662,8 @@ of the request only when this process served it. A refusal names the tenant it
 was about only when the caller holds that tenant, so a caller cannot make a chain
 by naming one. What is refused faster than a caller's share, and what is refused
 before a certificate is read, is counted and not recorded.
+
+See [ADR 62](decisions/0062-the-audit-trail-is-a-chain-per-tenant-made-from-a-topic-by-its-one-writer.md).
 
 ## Vulnerability dispositions
 

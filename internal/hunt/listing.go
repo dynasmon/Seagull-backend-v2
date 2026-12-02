@@ -260,12 +260,16 @@ func (c *Compiler) Advisories(scope Scope, asked *vulnerabilityv1.AdvisoryQuery)
 // signed with its position, so a cursor is spent only on the question, and the
 // grant, it came from.
 func (c *Compiler) list(dataset Dataset, scope Scope, limit uint32, cursor string, parts ...string) (listing, error) {
-	if scope.Empty() {
-		return listing{}, refusal(CodeUnscoped, "", "a listing is answered within a scope and this caller has none")
-	}
 	page, err := c.page(limit)
 	if err != nil {
 		return listing{}, err
+	}
+	return c.listing(dataset, scope, page, cursor, parts...)
+}
+
+func (c *Compiler) listing(dataset Dataset, scope Scope, page int, cursor string, parts ...string) (listing, error) {
+	if scope.Empty() {
+		return listing{}, refusal(CodeUnscoped, "", "a listing is answered within a scope and this caller has none")
 	}
 	written := strings.Builder{}
 	fmt.Fprintf(&written, "%s\n%s\n%d\n", dataset, strings.Join(scope.Tenants(), ","), page)

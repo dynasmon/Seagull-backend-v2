@@ -9,7 +9,10 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/service"
 )
 
-const serviceName = "audit-writer"
+const (
+	serviceName = "audit-writer"
+	day         = 24 * time.Hour
+)
 
 type configuration struct {
 	service service.Config
@@ -25,12 +28,16 @@ type configuration struct {
 
 	signingKeyFile string
 
+	retention      time.Duration
+	verifyInterval time.Duration
+
 	store clickhouse.Config
 }
 
 // An audit event is a few hundred bytes, and a batch costs three reads of the
 // store before its two inserts, so a batch is small and the fetch waits for
-// more.
+// more. The trail is kept 400 days unless an installation says otherwise, and
+// never less than the 30 days the audit topic holds by default.
 func load(parser *config.Parser) (configuration, error) {
 	loaded := configuration{
 		service: service.LoadConfig(serviceName, parser),
@@ -45,6 +52,9 @@ func load(parser *config.Parser) (configuration, error) {
 		maxRetryDelay: parser.Duration("SEAGULL_AUDIT_WRITER_RETRY_DELAY_MAX", 30*time.Second, time.Second, 10*time.Minute),
 
 		signingKeyFile: parser.RequiredFilePath("SEAGULL_AUDIT_WRITER_SIGNING_KEY"),
+
+		retention:      parser.Duration("SEAGULL_AUDIT_WRITER_RETENTION", 400*day, 30*day, 100*365*day),
+		verifyInterval: parser.Duration("SEAGULL_AUDIT_WRITER_VERIFY_INTERVAL", day, time.Minute, 7*day),
 
 		store: clickhouse.LoadConfig("SEAGULL_AUDIT_STORE", parser, serviceName),
 	}

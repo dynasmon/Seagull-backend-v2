@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const auditWriter = "audit-writer"
@@ -151,4 +153,41 @@ func constructedBy(t *testing.T) map[string][]string {
 		}
 	}
 	return constructed
+}
+
+// The reference deployment mounts the directory holding the key that seals the
+// trail into the audit writer alone, and hands the read plane, which verifies
+// the trail, the public half and nothing beside it.
+func TestTheKeyThatSealsTheTrailIsMountedIntoTheAuditWriterAlone(t *testing.T) {
+	const signing = "../.local/audit-signing"
+	var compose struct {
+		Services map[string]struct {
+			Environment map[string]string `yaml:"environment"`
+			Volumes     []string          `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(read(t, "deploy", "compose.yaml"), &compose); err != nil {
+		t.Fatalf("compose.yaml: %v", err)
+	}
+	for name, service := range compose.Services {
+		var mounted []string
+		for _, volume := range service.Volumes {
+			if strings.HasPrefix(volume, signing) {
+				mounted = append(mounted, volume)
+			}
+		}
+		var wanted []string
+		switch name {
+		case auditWriter:
+			wanted = []string{signing + ":/run/audit:ro"}
+		case "query-api":
+			wanted = []string{signing + "/public-key.pem:/run/audit/public-key.pem:ro"}
+			if service.Environment["SEAGULL_QUERY_API_AUDIT_PUBLIC_KEY"] != "/run/audit/public-key.pem" {
+				t.Errorf("query-api does not verify the trail with the public key it mounts")
+			}
+		}
+		if !slices.Equal(mounted, wanted) {
+			t.Errorf("%s mounts %v of the audit signing directory, want %v", name, mounted, wanted)
+		}
+	}
 }

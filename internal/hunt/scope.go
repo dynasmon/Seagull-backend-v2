@@ -27,9 +27,12 @@ type Grants interface {
 // a predicate a query may relax: a query cannot be compiled without one, and the
 // tenant a record belongs to is the first thing the store is asked about. An
 // empty scope reads nothing rather than everything, so a caller who lost their
-// authorisation loses their answers with it.
+// authorisation loses their answers with it. Of the audit trail it reads its
+// tenants' chains, and the platform's own, named by the empty string, only for a
+// binding that reaches the platform.
 type Scope struct {
-	tenants []string
+	tenants  []string
+	platform bool
 }
 
 func NewScope(tenants []string) (Scope, error) {
@@ -51,7 +54,14 @@ func NewScope(tenants []string) (Scope, error) {
 
 func (s Scope) Tenants() []string { return slices.Clone(s.tenants) }
 
-func (s Scope) Empty() bool { return len(s.tenants) == 0 }
+func (s Scope) Empty() bool { return len(s.tenants) == 0 && !s.platform }
+
+func (s Scope) Chains() []string {
+	if s.platform {
+		return append([]string{""}, s.tenants...)
+	}
+	return slices.Clone(s.tenants)
+}
 
 // The caller is the common name of its verified certificate, and everything
 // else is the policy's: whether it may read the dataset, and in which tenants.
@@ -73,7 +83,14 @@ func Authorize(state *tls.ConnectionState, grants Grants, dataset Dataset) (Scop
 	if !grant.Allows(permission) {
 		return Scope{}, fmt.Errorf("%w: it needs %s", ErrNotPermitted, permission)
 	}
-	return NewScope(grant.Tenants())
+	scope, err := NewScope(grant.Tenants())
+	if chained(dataset) && grant.Scope() == authz.Platform {
+		scope.platform = true
+		if errors.Is(err, ErrNoScope) {
+			err = nil
+		}
+	}
+	return scope, err
 }
 
 // The permission each dataset is read under. An advisory is intelligence, not a
@@ -87,6 +104,10 @@ var reads = map[Dataset]authz.Permission{
 	FindingHistory: {Resource: authz.Vulnerabilities, Action: authz.Read},
 	Assessments:    {Resource: authz.Vulnerabilities, Action: authz.Read},
 	Advisories:     {Resource: authz.Vulnerabilities, Action: authz.Read},
+
+	AuditEntries:      {Resource: authz.Audit, Action: authz.Read},
+	AuditCheckpoints:  {Resource: authz.Audit, Action: authz.Read},
+	AuditVerification: {Resource: authz.Audit, Action: authz.Read},
 }
 
 func CallerFromConnection(state *tls.ConnectionState) string {

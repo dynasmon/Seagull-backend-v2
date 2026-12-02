@@ -106,6 +106,13 @@ func VerifyCheckpoint(checkpoint *auditv1.Checkpoint, public ed25519.PublicKey, 
 	if !bytes.Equal(checkpoint.GetPrevious(), previous) {
 		return ErrCheckpointOrder
 	}
+	return verifySignature(checkpoint, public)
+}
+
+func verifySignature(checkpoint *auditv1.Checkpoint, public ed25519.PublicKey) error {
+	if !bytes.Equal(checkpoint.GetKeyId(), KeyID(public)) {
+		return ErrCheckpointKey
+	}
 	signed, err := SignedBytes(checkpoint)
 	if err != nil {
 		return err

@@ -70,3 +70,31 @@ func TestAnythingButOneEd25519PrivateKeyIsRefused(t *testing.T) {
 		t.Errorf("a key followed by blank lines was refused: %v", err)
 	}
 }
+
+func TestAPublicKeyIsReadAsOpensslWritesItAndNothingElseIs(t *testing.T) {
+	public, err := audit.ParsePublicKey([]byte(rfc8410PublicKey))
+	if err != nil {
+		t.Fatalf("the public key openssl writes is refused: %v", err)
+	}
+	if got := hex.EncodeToString(audit.KeyID(public)); got != rfc8410KeyID {
+		t.Errorf("the public key is named %s, want %s", got, rfc8410KeyID)
+	}
+	curve, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(curve.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, held := range map[string]string{
+		"an ECDSA public key":      string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		"the private half":         rfc8410Key,
+		"a key and something else": rfc8410PublicKey + "trailing\n",
+		"nothing":                  "",
+	} {
+		if _, err := audit.ParsePublicKey([]byte(held)); !errors.Is(err, audit.ErrPublicKey) {
+			t.Errorf("%s was read as the public key: %v", name, err)
+		}
+	}
+}

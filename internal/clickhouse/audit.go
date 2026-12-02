@@ -60,8 +60,10 @@ func auditEntryValues(row auditstore.Row) []any {
 }
 
 // The audit trail as the one process that chains it reaches it: the only adapter
-// that inserts into it, reading back no more than chaining needs.
+// that inserts into it or removes from it, reading back what chaining needs and
+// what a verification reads before a retention removes anything.
 type AuditStore struct {
+	auditChains
 	connection driver.Conn
 	database   string
 	insert     string
@@ -80,10 +82,11 @@ func NewAuditStore(configuration Config) (*AuditStore, error) {
 		return nil, err
 	}
 	return &AuditStore{
-		connection: connection,
-		database:   configuration.Database,
-		insert:     fmt.Sprintf("INSERT INTO %s (%s)", auditEntriesTable, strings.Join(auditEntryColumns, ", ")),
-		sealing:    fmt.Sprintf("INSERT INTO %s (%s)", auditCheckpointsTable, strings.Join(auditCheckpointColumns, ", ")),
+		auditChains: auditChains{connection: connection},
+		connection:  connection,
+		database:    configuration.Database,
+		insert:      fmt.Sprintf("INSERT INTO %s (%s)", auditEntriesTable, strings.Join(auditEntryColumns, ", ")),
+		sealing:     fmt.Sprintf("INSERT INTO %s (%s)", auditCheckpointsTable, strings.Join(auditCheckpointColumns, ", ")),
 	}, nil
 }
 

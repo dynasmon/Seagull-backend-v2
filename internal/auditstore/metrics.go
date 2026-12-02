@@ -17,6 +17,11 @@ type Metrics struct {
 	checkpoints prometheus.Counter
 	batch       prometheus.Histogram
 	write       prometheus.Histogram
+
+	verifications *prometheus.CounterVec
+	broken        prometheus.Gauge
+	prunedEntries prometheus.Counter
+	prunedRanges  prometheus.Counter
 }
 
 // Created once per process and handed to the writer, as the other writers do it.
@@ -64,6 +69,30 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Help:      "Time spent appending a batch of audit entries to the store.",
 			Buckets:   []float64{0.005, 0.025, 0.1, 0.5, 2, 10},
 		}),
+		verifications: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "auditstore",
+			Name:      "verifications_total",
+			Help:      "Audit chains the keeper verified, by verdict: intact, broken, or failed when the store could not be read.",
+		}, []string{"outcome"}),
+		broken: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "auditstore",
+			Name:      "broken_chains",
+			Help:      "Audit chains the keeper's last pass found broken. Anything above zero is evidence the trail was altered.",
+		}),
+		prunedEntries: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "auditstore",
+			Name:      "pruned_entries_total",
+			Help:      "Audit entries the keeper removed past their retention, each range sealed as pruned before it was removed.",
+		}),
+		prunedRanges: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "auditstore",
+			Name:      "pruned_ranges_total",
+			Help:      "Checkpoints the keeper sealed to prune a verified chain through a range past its retention.",
+		}),
 	}
 	registry.MustRegister(
 		instruments.events,
@@ -72,6 +101,10 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 		instruments.checkpoints,
 		instruments.batch,
 		instruments.write,
+		instruments.verifications,
+		instruments.broken,
+		instruments.prunedEntries,
+		instruments.prunedRanges,
 	)
 	return instruments
 }
@@ -102,3 +135,11 @@ func (m *Metrics) stored(result linked, refused []Refused, sealed int) {
 		m.refusals.WithLabelValues(entry.Reason).Inc()
 	}
 }
+
+func (m *Metrics) verified(outcome string) { m.verifications.WithLabelValues(outcome).Inc() }
+
+func (m *Metrics) brokenChains(count int) { m.broken.Set(float64(count)) }
+
+func (m *Metrics) pruned(entries uint64) { m.prunedEntries.Add(float64(entries)) }
+
+func (m *Metrics) sealedPruned() { m.prunedRanges.Inc() }

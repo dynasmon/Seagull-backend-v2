@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 )
 
@@ -61,51 +59,82 @@ func (s *AuditStore) AppendCheckpoints(ctx context.Context, checkpoints []*audit
 }
 
 // One read per chain, each fixing the chain so the store reads the end of it
-// backwards along its sorting key. Of two checkpoints at the newest sequence,
-// which only writers that raced leave, the earliest signed is the one the chain
-// goes on from, and the smaller signature after that, so every writer agrees.
+// backwards along its sorting key.
 func (s *AuditStore) Sealed(ctx context.Context, chains []string) (map[string]*auditv1.Checkpoint, error) {
 	sealed := make(map[string]*auditv1.Checkpoint, len(chains))
 	for chunk := range slices.Chunk(chains, auditReadWidth) {
-		if err := s.sealed(ctx, chunk, sealed); err != nil {
-			return nil, err
+		reads := make([]string, 0, len(chunk))
+		arguments := make([]any, 0, len(chunk))
+		for _, chain := range chunk {
+			reads = append(reads, "(SELECT "+strings.Join(auditCheckpointColumns, ", ")+" FROM "+auditCheckpointsTable+
+				" WHERE chain = ?"+newestCheckpoint+")")
+			arguments = append(arguments, chain)
+		}
+		checkpoints, err := readCheckpoints(ctx, s.connection, strings.Join(reads, " UNION ALL "), arguments...)
+		if err != nil {
+			return nil, fmt.Errorf("read where the audit chains were sealed: %w", err)
+		}
+		for _, checkpoint := range checkpoints {
+			sealed[checkpoint.GetChain()] = checkpoint
 		}
 	}
 	return sealed, nil
 }
 
-func (s *AuditStore) sealed(ctx context.Context, chains []string, sealed map[string]*auditv1.Checkpoint) error {
-	reads := make([]string, 0, len(chains))
-	arguments := make([]any, 0, len(chains))
-	for _, chain := range chains {
-		reads = append(reads, "(SELECT "+strings.Join(auditCheckpointColumns, ", ")+" FROM "+auditCheckpointsTable+
-			" WHERE chain = ? ORDER BY sequence DESC, signed_at, signature LIMIT 1)")
-		arguments = append(arguments, chain)
-	}
-	rows, err := s.connection.Query(ctx, strings.Join(reads, " UNION ALL "), arguments...)
+// The chains whose entries a retention may remove: every chain the trail holds,
+// and when the range it prunes was first sealed, so a range is removed only
+// once no writer can still be sealing the chain from a checkpoint before it.
+func (s *AuditStore) Chains(ctx context.Context) ([]string, error) {
+	rows, err := s.connection.Query(ctx, "SELECT DISTINCT chain FROM "+auditEntriesTable+" ORDER BY chain")
 	if err != nil {
-		return fmt.Errorf("read where the audit chains were sealed: %w", err)
+		return nil, fmt.Errorf("read the chains of the audit trail: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-
+	var chains []string
 	for rows.Next() {
-		var (
-			checkpoint                       auditv1.Checkpoint
-			digest, previous, key, signature string
-			signedAt                         time.Time
-		)
-		if err := rows.Scan(&checkpoint.Chain, &checkpoint.Sequence, &digest, &checkpoint.PrunedThrough, &signedAt, &previous, &key, &signature); err != nil {
-			return fmt.Errorf("read where the audit chains were sealed: %w", err)
+		var chain string
+		if err := rows.Scan(&chain); err != nil {
+			return nil, fmt.Errorf("read the chains of the audit trail: %w", err)
 		}
-		checkpoint.Digest, checkpoint.Previous = []byte(digest), []byte(previous)
-		checkpoint.KeyId, checkpoint.Signature = []byte(key), []byte(signature)
-		checkpoint.SignedAt = timestamppb.New(signedAt)
-		sealed[checkpoint.GetChain()] = &checkpoint
+		chains = append(chains, chain)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read where the audit chains were sealed: %w", err)
+		return nil, fmt.Errorf("read the chains of the audit trail: %w", err)
 	}
-	return nil
+	return chains, nil
+}
+
+func (s *AuditStore) PrunedSince(ctx context.Context, chain string, through uint64) (time.Time, error) {
+	var since time.Time
+	if err := s.connection.QueryRow(ctx, "SELECT min(signed_at) FROM "+auditCheckpointsTable+
+		" WHERE chain = ? AND pruned_through >= ?", chain, through).Scan(&since); err != nil {
+		return time.Time{}, fmt.Errorf("read when audit chain %q was pruned through %d: %w", chain, through, err)
+	}
+	return since, nil
+}
+
+// Removes the entries of a chain up to and including the one it was pruned
+// through, and the checkpoints before that one, which holds the digest the
+// rest of the chain is verified from. It answers how many entries it removed;
+// a chain with nothing left to remove is not written to.
+func (s *AuditStore) Prune(ctx context.Context, chain string, through uint64) (uint64, error) {
+	var entries, checkpoints uint64
+	if err := s.connection.QueryRow(ctx, "SELECT (SELECT count() FROM "+auditEntriesTable+" WHERE chain = ? AND sequence <= ?),"+
+		" (SELECT count() FROM "+auditCheckpointsTable+" WHERE chain = ? AND sequence < ?)",
+		chain, through, chain, through).Scan(&entries, &checkpoints); err != nil {
+		return 0, fmt.Errorf("count what audit chain %q holds through %d: %w", chain, through, err)
+	}
+	if entries > 0 {
+		if err := s.connection.Exec(ctx, "DELETE FROM "+auditEntriesTable+" WHERE chain = ? AND sequence <= ?", chain, through); err != nil {
+			return 0, fmt.Errorf("remove the entries of audit chain %q through %d: %w", chain, through, err)
+		}
+	}
+	if checkpoints > 0 {
+		if err := s.connection.Exec(ctx, "DELETE FROM "+auditCheckpointsTable+" WHERE chain = ? AND sequence < ?", chain, through); err != nil {
+			return 0, fmt.Errorf("remove the checkpoints of audit chain %q before %d: %w", chain, through, err)
+		}
+	}
+	return entries, nil
 }
 
 func auditCheckpointsAgreeWithSchema() error {

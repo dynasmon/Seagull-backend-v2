@@ -35,6 +35,7 @@ type HandlerOptions struct {
 	Grants       Grants
 	Hunter       *Hunter
 	Lister       *Lister
+	Auditor      *Auditor
 	Capacity     *Capacity
 	Limiter      *ratelimit.Limiter
 	Trail        Trail
@@ -118,6 +119,8 @@ func routeOf(dataset Dataset, options HandlerOptions) (route, error) {
 		return asking(options.Hunter.Detections), nil
 	case listed(dataset) && options.Lister == nil:
 		return route{}, fmt.Errorf("the %s handler needs a lister", dataset)
+	case chained(dataset) && options.Auditor == nil:
+		return route{}, fmt.Errorf("the %s handler needs an auditor", dataset)
 	}
 	switch dataset {
 	case Assets:
@@ -132,6 +135,12 @@ func routeOf(dataset Dataset, options HandlerOptions) (route, error) {
 		return asking(options.Lister.Assessments), nil
 	case Advisories:
 		return asking(options.Lister.Advisories), nil
+	case AuditEntries:
+		return asking(options.Auditor.Entries), nil
+	case AuditCheckpoints:
+		return asking(options.Auditor.Checkpoints), nil
+	case AuditVerification:
+		return asking(options.Auditor.Verification), nil
 	}
 	return route{}, errors.New("the hunt handler needs a dataset it can ask about")
 }

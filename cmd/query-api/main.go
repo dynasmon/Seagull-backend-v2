@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/clickhouse"
 	"github.com/dynasmon/Seagull-backend-v2/internal/hunt"
@@ -134,6 +136,25 @@ func queryAPI(ctx context.Context) error {
 		return err
 	}
 
+	auditKeyPEM, err := os.ReadFile(settings.auditKeyFile)
+	if err != nil {
+		return fmt.Errorf("read the audit public key: %w", err)
+	}
+	auditKey, err := audit.ParsePublicKey(auditKeyPEM)
+	if err != nil {
+		return err
+	}
+	auditor, err := hunt.NewAuditor(hunt.AuditorOptions{
+		Trail:    store,
+		Compiler: compiler,
+		Key:      auditKey,
+		Metrics:  instruments,
+		Logger:   platform.Logger(),
+	})
+	if err != nil {
+		return err
+	}
+
 	capacity, err := hunt.NewCapacity(settings.maxInflight)
 	if err != nil {
 		return err
@@ -157,6 +178,7 @@ func queryAPI(ctx context.Context) error {
 		Grants:          policy,
 		Hunter:          hunter,
 		Lister:          lister,
+		Auditor:         auditor,
 		Capacity:        capacity,
 		Limiter:         callers,
 		Trail:           recorded,
@@ -190,6 +212,7 @@ func queryAPI(ctx context.Context) error {
 		slog.Float64("rate_per_second", settings.ratePerSecond),
 		slog.Int("rate_burst", settings.rateBurst),
 		slog.Bool("cursor_key_configured", !settings.cursorKey.Empty()),
+		slog.String("audit_key_id", hex.EncodeToString(audit.KeyID(auditKey))),
 	)
 
 	return platform.Run(ctx)

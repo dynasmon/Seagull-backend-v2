@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -17,6 +18,8 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/hunt"
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
+	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
+	huntv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/hunt/v1"
 )
 
 // The audit trail as the read plane finds it in the store: three chains of six
@@ -159,4 +162,124 @@ func (k *keptTrail) Checkpoints(_ context.Context, chain string, after, through 
 		}
 	}
 	return read, nil
+}
+
+func refusedAs(t *testing.T, response *http.Response, body []byte, status int, code string) {
+	t.Helper()
+	var refusal huntv1.Refusal
+	if err := proto.Unmarshal(body, &refusal); err != nil || response.StatusCode != status || refusal.GetCode() != code {
+		t.Fatalf("answered %d %q (%v), want %d %q", response.StatusCode, refusal.GetCode(), err, status, code)
+	}
+}
+
+func TestAnAuditorReadsItsTenantsChainsAndThePlatformsOnlyWhenItsBindingReachesThePlatform(t *testing.T) {
+	plane := startQueryAPI(t, &answering{})
+	tenantAuditor := plane.caller(t, "auditor-acme", []string{"acme"})
+	platformAuditor := plane.caller(t, "auditor-platform", nil)
+
+	if response, body := plane.list(t, tenantAuditor, http.MethodPost, hunt.AuditEntriesPath, &auditv1.AuditQuery{Range: lastHour()}); response.StatusCode != http.StatusOK {
+		t.Fatalf("a tenant's auditor was answered %d: %s", response.StatusCode, body)
+	}
+	response, body := plane.list(t, tenantAuditor, http.MethodPost, hunt.AuditEntriesPath, &auditv1.AuditQuery{Range: lastHour(), Chains: []string{""}})
+	refusedAs(t, response, body, http.StatusForbidden, hunt.CodeUnscoped)
+	response, body = plane.list(t, tenantAuditor, http.MethodPost, hunt.AuditVerificationPath, &auditv1.VerificationQuery{Chain: "globex"})
+	refusedAs(t, response, body, http.StatusForbidden, hunt.CodeUnscoped)
+
+	if response, body := plane.list(t, platformAuditor, http.MethodPost, hunt.AuditEntriesPath, &auditv1.AuditQuery{Range: lastHour()}); response.StatusCode != http.StatusOK {
+		t.Fatalf("the platform's auditor was answered %d: %s", response.StatusCode, body)
+	}
+	asked := plane.trail.chainsAsked()
+	if len(asked) != 2 || !slices.Equal(asked[0], []string{"acme"}) || !slices.Equal(asked[1], []string{"", "acme"}) {
+		t.Fatalf("the trail was asked for %q, want acme's chain, then the platform's and acme's", asked)
+	}
+
+	analyst := plane.caller(t, "analyst-01", []string{"acme"})
+	for path, question := range map[string]proto.Message{
+		hunt.AuditEntriesPath:      &auditv1.AuditQuery{Range: lastHour()},
+		hunt.AuditCheckpointsPath:  &auditv1.CheckpointQuery{Chain: "acme"},
+		hunt.AuditVerificationPath: &auditv1.VerificationQuery{Chain: "acme"},
+	} {
+		response, body := plane.list(t, analyst, http.MethodPost, path, question)
+		refusedAs(t, response, body, http.StatusForbidden, hunt.CodeForbidden)
+	}
+}
+
+func (q *queryPlane) verify(t *testing.T, client *http.Client, chain string, limit uint32) *auditv1.Verification {
+	t.Helper()
+	asked := &auditv1.VerificationQuery{Chain: chain, Limit: limit}
+	for range 100 {
+		response, body := q.list(t, client, http.MethodPost, hunt.AuditVerificationPath, asked)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("a verification page was answered %d: %s", response.StatusCode, body)
+		}
+		var page auditv1.Verification
+		if err := proto.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.GetNextCursor() == "" {
+			return &page
+		}
+		asked.Cursor = page.GetNextCursor()
+	}
+	t.Fatal("the verification never ended")
+	return nil
+}
+
+func TestAChainIsVerifiedThroughTheReadPlaneOnePageAfterAnother(t *testing.T) {
+	plane := startQueryAPI(t, &answering{})
+	auditor := plane.caller(t, "auditor-platform", nil)
+
+	verified := plane.verify(t, auditor, "", 2)
+	if verified.GetVerdict() != auditv1.Verification_VERDICT_INTACT || verified.GetSealedThrough() != 6 ||
+		!bytes.Equal(verified.GetKeyId(), audit.KeyID(plane.trail.public())) {
+		t.Fatalf("the platform's chain verified as %v", verified)
+	}
+
+	plane.trail.alter("acme", 4)
+	broken := plane.verify(t, auditor, "acme", 2)
+	if broken.GetVerdict() != auditv1.Verification_VERDICT_BROKEN || broken.GetBrokenAt() != 4 ||
+		broken.GetCause() != auditv1.Verification_BREAK_DIGEST_MISMATCH {
+		t.Fatalf("a chain with an altered entry verified as %v", broken)
+	}
+
+	response, body := plane.list(t, auditor, http.MethodPost, hunt.AuditVerificationPath, &auditv1.VerificationQuery{Chain: "", Limit: 1})
+	var first auditv1.Verification
+	if err := proto.Unmarshal(body, &first); err != nil || response.StatusCode != http.StatusOK || first.GetNextCursor() == "" {
+		t.Fatalf("the first page answered %d with cursor %q (%v)", response.StatusCode, first.GetNextCursor(), err)
+	}
+	response, body = plane.list(t, auditor, http.MethodPost, hunt.AuditVerificationPath,
+		&auditv1.VerificationQuery{Chain: "acme", Limit: 1, Cursor: first.GetNextCursor()})
+	refusedAs(t, response, body, http.StatusUnprocessableEntity, hunt.CodeInvalidCursor)
+}
+
+func TestReadingTheAuditTrailIsOnTheAuditTrailOfEachChainRead(t *testing.T) {
+	plane := startQueryAPI(t, &answering{})
+	auditor := plane.caller(t, "auditor-platform", nil)
+
+	if response, body := plane.list(t, auditor, http.MethodPost, hunt.AuditCheckpointsPath, &auditv1.CheckpointQuery{Chain: "acme"}); response.StatusCode != http.StatusOK {
+		t.Fatalf("the checkpoints were answered %d: %s", response.StatusCode, body)
+	}
+	if response, body := plane.list(t, auditor, http.MethodPost, hunt.AuditEntriesPath, &auditv1.AuditQuery{Range: lastHour()}); response.StatusCode != http.StatusOK {
+		t.Fatalf("the entries were answered %d: %s", response.StatusCode, body)
+	}
+
+	events := plane.audited.eventually(t, 3)
+	if len(events) != 3 {
+		t.Fatalf("the audit topic holds %d events, want one for the checkpoints and one per chain the entries were read from", len(events))
+	}
+	var chains []string
+	for index, recorded := range events {
+		dataset := string(hunt.AuditEntries)
+		if index == 0 {
+			dataset = string(hunt.AuditCheckpoints)
+		}
+		if recorded.GetAction() != auditv1.Event_ACTION_QUESTION_ASKED || recorded.GetTarget().GetResource() != controlv1.Resource_RESOURCE_AUDIT ||
+			recorded.GetQuestion().GetDataset() != dataset || recorded.GetActor().GetSubject() != "auditor-platform" {
+			t.Fatalf("a read of the trail was recorded as %v", recorded)
+		}
+		chains = append(chains, recorded.GetTenantId())
+	}
+	if !slices.Equal(chains, []string{"acme", "", "acme"}) {
+		t.Fatalf("the reads were recorded on %q", chains)
+	}
 }

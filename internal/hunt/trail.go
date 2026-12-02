@@ -37,6 +37,10 @@ var askedOf = map[Dataset]controlv1.Resource{
 	FindingHistory: controlv1.Resource_RESOURCE_VULNERABILITIES,
 	Assessments:    controlv1.Resource_RESOURCE_VULNERABILITIES,
 	Advisories:     controlv1.Resource_RESOURCE_VULNERABILITIES,
+
+	AuditEntries:      controlv1.Resource_RESOURCE_AUDIT,
+	AuditCheckpoints:  controlv1.Resource_RESOURCE_AUDIT,
+	AuditVerification: controlv1.Resource_RESOURCE_AUDIT,
 }
 
 func (h *Handler) drafted(r *http.Request, caller string, at time.Time, action auditv1.Event_Action) audit.Draft {
@@ -51,18 +55,31 @@ func (h *Handler) drafted(r *http.Request, caller string, at time.Time, action a
 
 // One event on the chain of every tenant the question was asked within, so no
 // tenant's chain names another; an advisory is intelligence of no tenant and is
-// asked on the platform's. A listing reads what the platform holds now, so its
-// window is the instant it was asked.
+// asked on the platform's, and a question of the audit trail on each chain it
+// read. A listing reads what the platform holds now, so its window is the
+// instant it was asked.
 func (h *Handler) asked(r *http.Request, caller string, scope Scope, question proto.Message) ([]audit.Record, error) {
 	at := h.now()
 	window := &huntv1.TimeRange{Start: timestamppb.New(at), End: timestamppb.New(at)}
-	if hunted, ok := question.(*huntv1.Query); ok {
-		window = hunted.GetRange()
+	tenants := scope.Tenants()
+	switch asked := question.(type) {
+	case *huntv1.Query:
+		window = asked.GetRange()
+	case *auditv1.AuditQuery:
+		window = asked.GetRange()
+		chains, err := chainsWithin(scope, asked.GetChains())
+		if err != nil {
+			return nil, err
+		}
+		tenants = chains
+	case *auditv1.CheckpointQuery:
+		tenants = []string{asked.GetChain()}
+	case *auditv1.VerificationQuery:
+		tenants = []string{asked.GetChain()}
 	}
 	draft := h.drafted(r, caller, at, auditv1.Event_ACTION_QUESTION_ASKED)
 	draft.Question = &auditv1.Event_Question{Dataset: string(h.dataset), Range: window}
 
-	tenants := scope.Tenants()
 	if h.dataset == Advisories {
 		tenants = []string{""}
 	}

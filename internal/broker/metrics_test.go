@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -85,6 +86,112 @@ func TestLagRefreshFailureIsObservable(t *testing.T) {
 	}
 }
 
+const lagSeconds = `seagull_backbone_consumer_lag_seconds{partition="2",topic="security.events.raw"}`
+
+func TestLagInSecondsIsTheAgeOfTheOldestRecordNotYetCommitted(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	instruments.observe(timedPartition(0, written, 5000), -1)
+
+	instruments.aged(written.Add(90 * time.Second))
+	if got := metricValue(t, registry, lagSeconds); got != 90 {
+		t.Fatalf("lag is %.0f s, want the 90 s the oldest uncommitted record has waited", got)
+	}
+
+	instruments.aged(written.Add(10 * time.Minute))
+	if got := metricValue(t, registry, lagSeconds); got != 600 {
+		t.Fatalf("lag is %.0f s, want it to keep growing while the batch is held, without another poll", got)
+	}
+}
+
+func TestLagInSecondsIsKeptBetweenACommitAndTheNextBatch(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	first := timedPartition(0, written, 5000)
+	instruments.observe(first, -1)
+	instruments.aged(written.Add(time.Minute))
+
+	instruments.committed(fetchesFor(first))
+	instruments.refresh(first.Topic, first.Partition, 7500)
+	instruments.aged(written.Add(2 * time.Minute))
+	if got := metricValue(t, registry, lagSeconds); got != 60 {
+		t.Fatalf("lag is %.0f s while records wait to be fetched, want the last age kept rather than a zero the reader has not reached", got)
+	}
+
+	instruments.observe(timedPartition(5000, written.Add(100*time.Second), 7500), 5000)
+	instruments.aged(written.Add(3 * time.Minute))
+	if got := metricValue(t, registry, lagSeconds); got != 80 {
+		t.Fatalf("lag is %.0f s, want the age of the oldest record of the next batch", got)
+	}
+}
+
+func TestLagInSecondsIsZeroOnceTheReaderReachesTheEnd(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	partition := timedPartition(0, written, 5000)
+	instruments.observe(partition, -1)
+	instruments.aged(written.Add(time.Minute))
+
+	instruments.committed(fetchesFor(partition))
+	instruments.aged(written.Add(2 * time.Minute))
+	if got := metricValue(t, registry, lagSeconds); got != 0 {
+		t.Fatalf("lag is %.0f s with nothing left to read, want 0", got)
+	}
+}
+
+func TestLagInSecondsIgnoresRecordsReplayedToRebuildState(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	replayed := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	waiting := replayed.Add(50 * time.Minute)
+	instruments.observe(kgo.FetchTopicPartition{
+		Topic: "security.events.raw",
+		FetchPartition: kgo.FetchPartition{
+			Partition:     2,
+			HighWatermark: 5000,
+			Records: []*kgo.Record{
+				{Topic: "security.events.raw", Partition: 2, Offset: 1000, Timestamp: replayed},
+				{Topic: "security.events.raw", Partition: 2, Offset: 3000, Timestamp: waiting},
+				{Topic: "security.events.raw", Partition: 2, Offset: 4999, Timestamp: waiting.Add(time.Minute)},
+			},
+		},
+	}, 3000)
+
+	instruments.aged(waiting.Add(30 * time.Second))
+	if got := metricValue(t, registry, lagSeconds); got != 30 {
+		t.Fatalf("lag is %.0f s, want the age of the first record past the committed position, not of one re-read to rebuild state", got)
+	}
+}
+
+func TestLagInSecondsIsNeverNegative(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	instruments.observe(timedPartition(0, written, 5000), -1)
+
+	instruments.aged(written.Add(-time.Minute))
+	if got := metricValue(t, registry, lagSeconds); got != 0 {
+		t.Fatalf("lag is %.0f s for a record stamped ahead of this reader's clock, want 0", got)
+	}
+}
+
+func TestARevokedPartitionStopsReportingLagInSeconds(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	instruments.observe(timedPartition(0, written, 5000), -1)
+	instruments.aged(written.Add(time.Minute))
+
+	instruments.forget(map[string][]int32{"security.events.raw": {2}})
+	instruments.aged(written.Add(2 * time.Minute))
+	if metricExposed(t, registry, lagSeconds) {
+		t.Fatal("a revoked partition still reports its lag in seconds")
+	}
+}
+
 type staticEndOffsets struct {
 	starts  kadm.ListedOffsets
 	offsets kadm.ListedOffsets
@@ -118,6 +225,20 @@ func fetchedPartition(partition int32, first, last, highWatermark int64) kgo.Fet
 	}
 }
 
+func timedPartition(first int64, written time.Time, highWatermark int64) kgo.FetchTopicPartition {
+	return kgo.FetchTopicPartition{
+		Topic: "security.events.raw",
+		FetchPartition: kgo.FetchPartition{
+			Partition:     2,
+			HighWatermark: highWatermark,
+			Records: []*kgo.Record{
+				{Topic: "security.events.raw", Partition: 2, Offset: first, Timestamp: written},
+				{Topic: "security.events.raw", Partition: 2, Offset: highWatermark - 1, Timestamp: written.Add(time.Minute)},
+			},
+		},
+	}
+}
+
 func fetchesFor(partition kgo.FetchTopicPartition) kgo.Fetches {
 	return kgo.Fetches{{Topics: []kgo.FetchTopic{{
 		Topic:      partition.Topic,
@@ -142,4 +263,17 @@ func metricValue(t *testing.T, registry *platformmetrics.Registry, metric string
 	}
 	t.Fatalf("%s was not exposed", metric)
 	return 0
+}
+
+func metricExposed(t *testing.T, registry *platformmetrics.Registry, metric string) bool {
+	t.Helper()
+
+	recorder := httptest.NewRecorder()
+	registry.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		if strings.HasPrefix(line, metric+" ") {
+			return true
+		}
+	}
+	return false
 }

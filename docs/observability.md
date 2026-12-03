@@ -112,12 +112,22 @@ refused commit means the batch is delivered again, which every reader is built
 to take. A reader is handed partitions and gives them back as replicas come and
 go.
 
+The lag in seconds is the age, by the clock of the process that published it,
+of the oldest record the reader holds and has not committed. It is set every
+five seconds with the end offsets, so a reader that cannot make a batch durable
+shows its wait growing without fetching again. Records read back below the
+committed position to rebuild what a rule remembers are not counted. Between a
+commit and the next batch it keeps the age it had, since only the end of the
+partition says the reader caught up; a reader that cannot fetch at all says so
+by its fetch errors and its lag in records.
+
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |
 | `seagull_backbone_records_fetched_total` | counter | `topic` | Records fetched from the backbone; a record delivered again is counted again. |
 | `seagull_backbone_fetch_errors_total` | counter | `topic`, `partition` | Failed fetches, by topic and partition. |
 | `seagull_backbone_commit_errors_total` | counter | — | Refused attempts to advance the group position. |
 | `seagull_backbone_consumer_lag_records` | gauge | `topic`, `partition` | Records between the committed processing position and the end of the partition. |
+| `seagull_backbone_consumer_lag_seconds` | gauge | `topic`, `partition` | Age of the oldest record this reader fetched and has not committed, by topic and partition; zero once it reached the end of the partition. |
 | `seagull_backbone_consumer_lag_refresh_errors_total` | counter | `topic` | Failed attempts to refresh partition end offsets. |
 | `seagull_backbone_partitions_held` | gauge | `topic` | Partitions of the topic this reader is currently assigned. |
 | `seagull_backbone_partitions_moved_total` | counter | `topic`, `movement` | Partitions this reader took from its group or gave back to it. |

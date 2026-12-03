@@ -312,6 +312,7 @@ func (c *Consumer) monitorLag(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			c.refreshLag(ctx)
+			c.metrics.aged(time.Now())
 		case <-ctx.Done():
 			return
 		}

@@ -22,6 +22,12 @@
 > a declared tolerance, on the one it replaced. The record still names no reason
 > and no operator.
 
+> Amended by [ADR 63](0063-an-installation-enrolls-with-a-token-that-names-what-it-becomes.md):
+> an agent is also registered by enrolling with a prefix token, under an
+> identifier the platform derives from its public key, so an identifier it
+> derives cannot collide with another tenant's. Revoked and decommissioned
+> agents are never enrolled.
+
 ## Context
 
 [ADR 2](0002-identity-comes-from-the-certificate.md) settled where an agent's

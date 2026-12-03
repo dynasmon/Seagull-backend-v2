@@ -245,7 +245,7 @@ func writeTopic(t *testing.T, addresses []string, topic string, store *clickhous
 		Topic:           temporaryTopic(t, addresses),
 		MaxMessageBytes: temporaryCarriage,
 		ClientID:        "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

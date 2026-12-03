@@ -334,7 +334,7 @@ func TestARefusalIsNamedInReadinessAndCountedByWhatWasRefused(t *testing.T) {
 	}
 	quarantine, err := broker.NewQuarantine(broker.Config{
 		Brokers: backbone.addresses, Topic: topology.Agents.Name, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test", Security: alert,
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build a writer of a topic the alert writer is not granted: %v", err)
 	}

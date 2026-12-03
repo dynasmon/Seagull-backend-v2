@@ -3,6 +3,7 @@ package broker
 import (
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -14,10 +15,13 @@ func label(partition int32) string { return strconv.FormatInt(int64(partition), 
 
 type ConsumerMetrics struct {
 	records      *prometheus.CounterVec
+	quarantines  *prometheus.CounterVec
+	delays       *prometheus.HistogramVec
 	fetches      *prometheus.CounterVec
 	commits      prometheus.Counter
 	lagRefreshes *prometheus.CounterVec
 	lag          *prometheus.GaugeVec
+	age          *prometheus.GaugeVec
 	rebuilds     *prometheus.CounterVec
 	replayed     *prometheus.CounterVec
 	incomplete   *prometheus.CounterVec
@@ -35,6 +39,7 @@ type lagPartition struct {
 type lagPosition struct {
 	next int64
 	end  int64
+	held time.Time
 }
 
 // Keep labels bounded to topic and partition.
@@ -45,6 +50,19 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 			Subsystem: "backbone",
 			Name:      "records_fetched_total",
 			Help:      "Records fetched from the backbone.",
+		}, []string{"topic"}),
+		quarantines: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "records_quarantined_total",
+			Help:      "Records this reader could not process and the quarantine took, by the topic they were read from.",
+		}, []string{"topic"}),
+		delays: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "record_delay_seconds",
+			Help:      "Time from a record's publication to this reader committing what it did with it, by topic; records read back to rebuild state are not timed.",
+			Buckets:   []float64{0.1, 0.5, 1, 5, 30, 120, 600, 3600},
 		}, []string{"topic"}),
 		fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
@@ -69,6 +87,12 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 			Subsystem: "backbone",
 			Name:      "consumer_lag_records",
 			Help:      "Records between the committed processing position and the end of the partition.",
+		}, []string{"topic", "partition"}),
+		age: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "consumer_lag_seconds",
+			Help:      "Age of the oldest record this reader fetched and has not committed, by topic and partition; zero once it reached the end of the partition.",
 		}, []string{"topic", "partition"}),
 		rebuilds: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
@@ -104,10 +128,13 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 	}
 	registry.MustRegister(
 		instruments.records,
+		instruments.quarantines,
+		instruments.delays,
 		instruments.fetches,
 		instruments.commits,
 		instruments.lagRefreshes,
 		instruments.lag,
+		instruments.age,
 		instruments.rebuilds,
 		instruments.replayed,
 		instruments.incomplete,
@@ -130,19 +157,25 @@ func (m *ConsumerMetrics) observe(partition kgo.FetchTopicPartition, committed i
 			next = partition.Records[0].Offset
 		}
 	}
-	m.track(partition.Topic, partition.Partition, next, partition.HighWatermark)
+	var oldest time.Time
+	for _, record := range partition.Records {
+		if record.Offset >= next {
+			oldest = record.Timestamp
+			break
+		}
+	}
+	m.track(partition.Topic, partition.Partition, next, partition.HighWatermark, oldest)
 }
 
-func (m *ConsumerMetrics) committed(fetches kgo.Fetches) {
+func (m *ConsumerMetrics) committed(fetches kgo.Fetches, now time.Time) {
 	fetches.EachPartition(func(partition kgo.FetchTopicPartition) {
-		count := len(partition.Records)
-		if count > 0 {
-			m.advance(partition.Topic, partition.Partition, partition.Records[count-1].Offset+1)
+		if len(partition.Records) > 0 {
+			m.advance(partition, now)
 		}
 	})
 }
 
-func (m *ConsumerMetrics) track(topic string, partition int32, next, end int64) {
+func (m *ConsumerMetrics) track(topic string, partition int32, next, end int64, oldest time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -152,21 +185,32 @@ func (m *ConsumerMetrics) track(topic string, partition int32, next, end int64) 
 		position.next = next
 	}
 	position.end = end
+	if position.held.IsZero() {
+		position.held = oldest
+	}
 	m.positions[key] = position
 	m.publishLocked(key, position)
 }
 
-func (m *ConsumerMetrics) advance(topic string, partition int32, next int64) {
+func (m *ConsumerMetrics) advance(partition kgo.FetchTopicPartition, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	key := lagPartition{topic: topic, partition: partition}
+	key := lagPartition{topic: partition.Topic, partition: partition.Partition}
+	next := partition.Records[len(partition.Records)-1].Offset + 1
 	position, exists := m.positions[key]
+	delay := m.delays.WithLabelValues(partition.Topic)
+	for _, record := range partition.Records {
+		if !exists || record.Offset >= position.next {
+			delay.Observe(max(now.Sub(record.Timestamp).Seconds(), 0))
+		}
+	}
 	if !exists {
 		position = lagPosition{next: next, end: next}
 	} else if next > position.next {
 		position.next = next
 	}
+	position.held = time.Time{}
 	m.positions[key] = position
 	m.publishLocked(key, position)
 }
@@ -185,6 +229,23 @@ func (m *ConsumerMetrics) refresh(topic string, partition int32, end int64) {
 	m.publishLocked(key, position)
 }
 
+// Set at every lag refresh rather than at the poll, so a reader holding a batch
+// it cannot make durable shows its wait growing. Between a commit and the next
+// batch it keeps the age it had: only the end of the partition says the reader
+// caught up, and a zero there would reset every alert waiting on it.
+func (m *ConsumerMetrics) aged(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, position := range m.positions {
+		switch {
+		case !position.held.IsZero():
+			m.age.WithLabelValues(key.topic, label(key.partition)).Set(max(now.Sub(position.held).Seconds(), 0))
+		case position.end <= position.next:
+			m.age.WithLabelValues(key.topic, label(key.partition)).Set(0)
+		}
+	}
+}
+
 func (m *ConsumerMetrics) tracks(topic string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -199,6 +260,12 @@ func (m *ConsumerMetrics) tracks(topic string) bool {
 func (m *ConsumerMetrics) publishLocked(key lagPartition, position lagPosition) {
 	lag := max(position.end-position.next, 0)
 	m.lag.WithLabelValues(key.topic, label(key.partition)).Set(float64(lag))
+}
+
+func (m *ConsumerMetrics) quarantining(topic string) { m.quarantines.WithLabelValues(topic) }
+
+func (m *ConsumerMetrics) quarantined(topic string, records int) {
+	m.quarantines.WithLabelValues(topic).Add(float64(records))
 }
 
 func (m *ConsumerMetrics) fetchFailed(topic string, partition int32) {
@@ -236,6 +303,7 @@ func (m *ConsumerMetrics) forget(revoked map[string][]int32) {
 		for _, partition := range partitions {
 			delete(m.positions, lagPartition{topic: topic, partition: partition})
 			m.lag.DeleteLabelValues(topic, label(partition))
+			m.age.DeleteLabelValues(topic, label(partition))
 		}
 	}
 }

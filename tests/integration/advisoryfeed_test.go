@@ -207,7 +207,7 @@ func writing(t *testing.T, addresses []string, topic string, store *clickhouse.A
 	}
 	t.Cleanup(consumer.Close)
 
-	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"})
+	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

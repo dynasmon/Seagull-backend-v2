@@ -59,7 +59,7 @@ func TestAPublisherCarriesTheLargestBatchItsTopicDeclares(t *testing.T) {
 
 	refused, err := broker.NewQuarantine(broker.Config{
 		Brokers: addresses, Topic: topic.Name, MaxMessageBytes: topic.MaxMessageBytes, ClientID: "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestAQuarantineTakesTheLargestRecordItsStreamCarries(t *testing.T) {
 
 	refused, err := broker.NewQuarantine(broker.Config{
 		Brokers: addresses, Topic: quarantine.Name, MaxMessageBytes: quarantine.MaxMessageBytes, ClientID: "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

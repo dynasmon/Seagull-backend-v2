@@ -131,7 +131,7 @@ func TestAScanOfAVulnerablePackageBecomesAFindingAndAnUpgradeFixesIt(t *testing.
 		t.Cleanup(consumer.Close)
 		return consumer
 	}
-	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"})
+	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

@@ -252,6 +252,191 @@ func TestConsumerLagIncludesRecordsWaitingForDurableProcessing(t *testing.T) {
 	}
 }
 
+func TestConsumerLagInSecondsGrowsWhileABatchIsNotYetDurable(t *testing.T) {
+	addresses := brokers(t)
+	topic := temporaryTopic(t, addresses)
+	publisher, err := broker.NewPublisher(broker.Config{
+		Brokers: addresses, Topic: topic, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test",
+	})
+	if err != nil {
+		t.Fatalf("build publisher: %v", err)
+	}
+	t.Cleanup(publisher.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if err := publisher.PublishEvents(ctx, []*eventv1.Event{
+		fixtures.SSHAuthentication{EventID: "10000000-0000-4000-8000-000000000006"}.Event(),
+	}); err != nil {
+		t.Fatalf("publish the record: %v", err)
+	}
+
+	registry := metrics.New("integration")
+	consumer, err := broker.NewConsumer(broker.ConsumerConfig{
+		Brokers:      addresses,
+		Topic:        topic,
+		Group:        fmt.Sprintf("lag-seconds-test-%d", time.Now().UnixNano()),
+		ClientID:     "integration-test",
+		MaxRecords:   1,
+		FetchMaxWait: 200 * time.Millisecond,
+		Metrics:      broker.NewConsumerMetrics(registry),
+	})
+	if err != nil {
+		t.Fatalf("build consumer: %v", err)
+	}
+	t.Cleanup(consumer.Close)
+
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- consumer.Consume(ctx, func(ctx context.Context, records []broker.Record) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+	}()
+
+	first := waitForConsumerLagSeconds(t, registry, topic, 0)
+	waitForConsumerLagSeconds(t, registry, topic, first)
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("consumer stopped with %v, want context.Canceled", err)
+	}
+}
+
+func TestACommittedRecordIsTimedFromItsPublication(t *testing.T) {
+	addresses := brokers(t)
+	topic := temporaryTopic(t, addresses)
+	publisher, err := broker.NewPublisher(broker.Config{
+		Brokers: addresses, Topic: topic, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test",
+	})
+	if err != nil {
+		t.Fatalf("build publisher: %v", err)
+	}
+	t.Cleanup(publisher.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := publisher.PublishEvents(ctx, []*eventv1.Event{
+		fixtures.SSHAuthentication{EventID: "10000000-0000-4000-8000-000000000007"}.Event(),
+		fixtures.SSHAuthentication{EventID: "10000000-0000-4000-8000-000000000008"}.Event(),
+	}); err != nil {
+		t.Fatalf("publish the records: %v", err)
+	}
+
+	registry := metrics.New("integration")
+	consumer, err := broker.NewConsumer(broker.ConsumerConfig{
+		Brokers:      addresses,
+		Topic:        topic,
+		Group:        fmt.Sprintf("delay-test-%d", time.Now().UnixNano()),
+		ClientID:     "integration-test",
+		MaxRecords:   2,
+		FetchMaxWait: 200 * time.Millisecond,
+		Metrics:      broker.NewConsumerMetrics(registry),
+	})
+	if err != nil {
+		t.Fatalf("build consumer: %v", err)
+	}
+	t.Cleanup(consumer.Close)
+
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- consumer.Consume(ctx, func(context.Context, []broker.Record) error { return nil })
+	}()
+
+	timed := fmt.Sprintf(`seagull_backbone_record_delay_seconds_count{topic=%q}`, topic)
+	for deadline := time.Now().Add(15 * time.Second); !metricReaches(registry, timed, 2); {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not reach the 2 records committed", timed)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	waited := scraped(t, registry, fmt.Sprintf(`seagull_backbone_record_delay_seconds_sum{topic=%q}`, topic))
+	if waited <= 0 || waited > 30 {
+		t.Fatalf("the two committed records waited %.3f s in all, want the moments between their publication and the commit", waited)
+	}
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("consumer stopped with %v, want context.Canceled", err)
+	}
+}
+
+func metricReaches(registry *metrics.Registry, series string, want float64) bool {
+	recorder := httptest.NewRecorder()
+	registry.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		if value, found := strings.CutPrefix(line, series+" "); found {
+			parsed, err := strconv.ParseFloat(value, 64)
+			return err == nil && parsed >= want
+		}
+	}
+	return false
+}
+
+const readInTests = "security.integration.read"
+
+func readerMetrics() *broker.ConsumerMetrics {
+	return broker.NewConsumerMetrics(metrics.New("integration"))
+}
+
+func TestAQuarantineCountsWhatTheBackboneTookByTheTopicItWasReadFrom(t *testing.T) {
+	addresses := brokers(t)
+	registry := metrics.New("integration")
+	refused, err := broker.NewQuarantine(broker.Config{
+		Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test",
+	}, "security.events.raw", broker.NewConsumerMetrics(registry))
+	if err != nil {
+		t.Fatalf("build the quarantine: %v", err)
+	}
+	t.Cleanup(refused.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := refused.Publish(ctx, []broker.Refused{
+		{Key: []byte("web-01"), Value: []byte("not an event"), Reason: "undecodable"},
+		{Key: []byte("web-02"), Value: []byte("not an event either"), Reason: "undecodable"},
+	}); err != nil {
+		t.Fatalf("quarantine two records: %v", err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if err := refused.Publish(stopped, []broker.Refused{{Key: []byte("web-03"), Value: []byte("never taken"), Reason: "undecodable"}}); err == nil {
+		t.Fatal("a quarantine whose caller had stopped took a record")
+	}
+
+	if got := scraped(t, registry, `seagull_backbone_records_quarantined_total{topic="security.events.raw"}`); got != 2 {
+		t.Fatalf("the quarantine counts %.0f records, want the 2 the backbone took and not the one it never did", got)
+	}
+}
+
+func waitForConsumerLagSeconds(t *testing.T, registry *metrics.Registry, topic string, above float64) float64 {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		recorder := httptest.NewRecorder()
+		registry.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		oldest := -1.0
+		for _, line := range strings.Split(recorder.Body.String(), "\n") {
+			if !strings.HasPrefix(line, "seagull_backbone_consumer_lag_seconds{") ||
+				!strings.Contains(line, `topic="`+topic+`"`) {
+				continue
+			}
+			if fields := strings.Fields(line); len(fields) == 2 {
+				value, err := strconv.ParseFloat(fields[1], 64)
+				if err != nil {
+					t.Fatalf("parse lag metric %q: %v", line, err)
+				}
+				oldest = max(oldest, value)
+			}
+		}
+		if oldest > above {
+			return oldest
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the oldest record held is %.1f s old, want more than %.1f s while its batch is held", oldest, above)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func waitForConsumerLag(t *testing.T, registry *metrics.Registry, topic string, want float64) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)

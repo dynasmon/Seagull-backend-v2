@@ -55,6 +55,7 @@ func projector(ctx context.Context) error {
 		return err
 	}
 
+	reading := broker.NewConsumerMetrics(platform.Metrics())
 	consumer, err := broker.NewConsumer(broker.ConsumerConfig{
 		Brokers:      settings.brokers,
 		Topic:        settings.topology.Assessments.Name,
@@ -62,7 +63,7 @@ func projector(ctx context.Context) error {
 		ClientID:     serviceName,
 		MaxRecords:   settings.batchRecords,
 		FetchMaxWait: settings.fetchMaxWait,
-		Metrics:      broker.NewConsumerMetrics(platform.Metrics()),
+		Metrics:      reading,
 		Security:     settings.security,
 	})
 	if err != nil {
@@ -90,7 +91,7 @@ func projector(ctx context.Context) error {
 		MaxMessageBytes: settings.topology.AssessmentsQuarantine.MaxMessageBytes,
 		ClientID:        serviceName,
 		Security:        settings.security,
-	})
+	}, settings.topology.Assessments.Name, reading)
 	if err != nil {
 		return err
 	}

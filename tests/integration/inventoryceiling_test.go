@@ -91,7 +91,7 @@ func TestTenThousandPackagesAreMadeDurableAndFoldedIntoTheAsset(t *testing.T) {
 	provisioned(t, addresses, quarantine)
 	refused, err := broker.NewQuarantine(broker.Config{
 		Brokers: addresses, Topic: quarantine.Name, MaxMessageBytes: quarantine.MaxMessageBytes, ClientID: "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

@@ -302,6 +302,75 @@ func TestConsumerLagInSecondsGrowsWhileABatchIsNotYetDurable(t *testing.T) {
 	}
 }
 
+func TestACommittedRecordIsTimedFromItsPublication(t *testing.T) {
+	addresses := brokers(t)
+	topic := temporaryTopic(t, addresses)
+	publisher, err := broker.NewPublisher(broker.Config{
+		Brokers: addresses, Topic: topic, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test",
+	})
+	if err != nil {
+		t.Fatalf("build publisher: %v", err)
+	}
+	t.Cleanup(publisher.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := publisher.PublishEvents(ctx, []*eventv1.Event{
+		fixtures.SSHAuthentication{EventID: "10000000-0000-4000-8000-000000000007"}.Event(),
+		fixtures.SSHAuthentication{EventID: "10000000-0000-4000-8000-000000000008"}.Event(),
+	}); err != nil {
+		t.Fatalf("publish the records: %v", err)
+	}
+
+	registry := metrics.New("integration")
+	consumer, err := broker.NewConsumer(broker.ConsumerConfig{
+		Brokers:      addresses,
+		Topic:        topic,
+		Group:        fmt.Sprintf("delay-test-%d", time.Now().UnixNano()),
+		ClientID:     "integration-test",
+		MaxRecords:   2,
+		FetchMaxWait: 200 * time.Millisecond,
+		Metrics:      broker.NewConsumerMetrics(registry),
+	})
+	if err != nil {
+		t.Fatalf("build consumer: %v", err)
+	}
+	t.Cleanup(consumer.Close)
+
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- consumer.Consume(ctx, func(context.Context, []broker.Record) error { return nil })
+	}()
+
+	timed := fmt.Sprintf(`seagull_backbone_record_delay_seconds_count{topic=%q}`, topic)
+	for deadline := time.Now().Add(15 * time.Second); !metricReaches(registry, timed, 2); {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not reach the 2 records committed", timed)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	waited := scraped(t, registry, fmt.Sprintf(`seagull_backbone_record_delay_seconds_sum{topic=%q}`, topic))
+	if waited <= 0 || waited > 30 {
+		t.Fatalf("the two committed records waited %.3f s in all, want the moments between their publication and the commit", waited)
+	}
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("consumer stopped with %v, want context.Canceled", err)
+	}
+}
+
+func metricReaches(registry *metrics.Registry, series string, want float64) bool {
+	recorder := httptest.NewRecorder()
+	registry.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		if value, found := strings.CutPrefix(line, series+" "); found {
+			parsed, err := strconv.ParseFloat(value, 64)
+			return err == nil && parsed >= want
+		}
+	}
+	return false
+}
+
 const readInTests = "security.integration.read"
 
 func readerMetrics() *broker.ConsumerMetrics {

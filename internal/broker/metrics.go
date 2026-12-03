@@ -16,6 +16,7 @@ func label(partition int32) string { return strconv.FormatInt(int64(partition), 
 type ConsumerMetrics struct {
 	records      *prometheus.CounterVec
 	quarantines  *prometheus.CounterVec
+	delays       *prometheus.HistogramVec
 	fetches      *prometheus.CounterVec
 	commits      prometheus.Counter
 	lagRefreshes *prometheus.CounterVec
@@ -55,6 +56,13 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 			Subsystem: "backbone",
 			Name:      "records_quarantined_total",
 			Help:      "Records this reader could not process and the quarantine took, by the topic they were read from.",
+		}, []string{"topic"}),
+		delays: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "record_delay_seconds",
+			Help:      "Time from a record's publication to this reader committing what it did with it, by topic; records read back to rebuild state are not timed.",
+			Buckets:   []float64{0.1, 0.5, 1, 5, 30, 120, 600, 3600},
 		}, []string{"topic"}),
 		fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
@@ -121,6 +129,7 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 	registry.MustRegister(
 		instruments.records,
 		instruments.quarantines,
+		instruments.delays,
 		instruments.fetches,
 		instruments.commits,
 		instruments.lagRefreshes,
@@ -158,11 +167,10 @@ func (m *ConsumerMetrics) observe(partition kgo.FetchTopicPartition, committed i
 	m.track(partition.Topic, partition.Partition, next, partition.HighWatermark, oldest)
 }
 
-func (m *ConsumerMetrics) committed(fetches kgo.Fetches) {
+func (m *ConsumerMetrics) committed(fetches kgo.Fetches, now time.Time) {
 	fetches.EachPartition(func(partition kgo.FetchTopicPartition) {
-		count := len(partition.Records)
-		if count > 0 {
-			m.advance(partition.Topic, partition.Partition, partition.Records[count-1].Offset+1)
+		if len(partition.Records) > 0 {
+			m.advance(partition, now)
 		}
 	})
 }
@@ -184,12 +192,19 @@ func (m *ConsumerMetrics) track(topic string, partition int32, next, end int64, 
 	m.publishLocked(key, position)
 }
 
-func (m *ConsumerMetrics) advance(topic string, partition int32, next int64) {
+func (m *ConsumerMetrics) advance(partition kgo.FetchTopicPartition, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	key := lagPartition{topic: topic, partition: partition}
+	key := lagPartition{topic: partition.Topic, partition: partition.Partition}
+	next := partition.Records[len(partition.Records)-1].Offset + 1
 	position, exists := m.positions[key]
+	delay := m.delays.WithLabelValues(partition.Topic)
+	for _, record := range partition.Records {
+		if !exists || record.Offset >= position.next {
+			delay.Observe(max(now.Sub(record.Timestamp).Seconds(), 0))
+		}
+	}
 	if !exists {
 		position = lagPosition{next: next, end: next}
 	} else if next > position.next {

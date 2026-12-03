@@ -246,7 +246,7 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 				c.client.AllowRebalance()
 				return fmt.Errorf("commit the group position on %s: %w", strings.Join(c.topics, ", "), err)
 			}
-			c.metrics.committed(fetches)
+			c.metrics.committed(fetches, time.Now())
 		}
 		c.client.AllowRebalance()
 	}

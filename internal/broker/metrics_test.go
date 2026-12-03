@@ -62,7 +62,7 @@ func TestLagKeepsGrowingWithoutAnotherPoll(t *testing.T) {
 		t.Fatalf("lag is %.0f, want the uncommitted batch plus newly arrived records", got)
 	}
 
-	instruments.committed(fetchesFor(partition))
+	instruments.committed(fetchesFor(partition), time.Now())
 	if got := metricValue(t, registry, metric); got != 2500 {
 		t.Fatalf("lag after commit is %.0f, want only records that arrived later", got)
 	}
@@ -113,7 +113,7 @@ func TestLagInSecondsIsKeptBetweenACommitAndTheNextBatch(t *testing.T) {
 	instruments.observe(first, -1)
 	instruments.aged(written.Add(time.Minute))
 
-	instruments.committed(fetchesFor(first))
+	instruments.committed(fetchesFor(first), time.Now())
 	instruments.refresh(first.Topic, first.Partition, 7500)
 	instruments.aged(written.Add(2 * time.Minute))
 	if got := metricValue(t, registry, lagSeconds); got != 60 {
@@ -135,7 +135,7 @@ func TestLagInSecondsIsZeroOnceTheReaderReachesTheEnd(t *testing.T) {
 	instruments.observe(partition, -1)
 	instruments.aged(written.Add(time.Minute))
 
-	instruments.committed(fetchesFor(partition))
+	instruments.committed(fetchesFor(partition), time.Now())
 	instruments.aged(written.Add(2 * time.Minute))
 	if got := metricValue(t, registry, lagSeconds); got != 0 {
 		t.Fatalf("lag is %.0f s with nothing left to read, want 0", got)
@@ -189,6 +189,49 @@ func TestARevokedPartitionStopsReportingLagInSeconds(t *testing.T) {
 	instruments.aged(written.Add(2 * time.Minute))
 	if metricExposed(t, registry, lagSeconds) {
 		t.Fatal("a revoked partition still reports its lag in seconds")
+	}
+}
+
+func TestEveryRecordCommittedIsTimedFromItsPublication(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	partition := timedPartition(0, written, 5000)
+	instruments.observe(partition, -1)
+
+	instruments.committed(fetchesFor(partition), written.Add(2*time.Minute))
+	if got := metricValue(t, registry, `seagull_backbone_record_delay_seconds_count{topic="security.events.raw"}`); got != 2 {
+		t.Fatalf("%.0f records were timed, want both committed", got)
+	}
+	if got := metricValue(t, registry, `seagull_backbone_record_delay_seconds_sum{topic="security.events.raw"}`); got != 180 {
+		t.Fatalf("the committed records waited %.0f s in all, want 120 s and 60 s", got)
+	}
+}
+
+func TestRecordsReadBackToRebuildStateAreNotTimed(t *testing.T) {
+	registry := platformmetrics.New("test")
+	instruments := NewConsumerMetrics(registry)
+	written := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	partition := kgo.FetchTopicPartition{
+		Topic: "security.events.raw",
+		FetchPartition: kgo.FetchPartition{
+			Partition:     2,
+			HighWatermark: 5000,
+			Records: []*kgo.Record{
+				{Topic: "security.events.raw", Partition: 2, Offset: 1000, Timestamp: written.Add(-time.Hour)},
+				{Topic: "security.events.raw", Partition: 2, Offset: 3000, Timestamp: written},
+				{Topic: "security.events.raw", Partition: 2, Offset: 4999, Timestamp: written},
+			},
+		},
+	}
+	instruments.observe(partition, 3000)
+
+	instruments.committed(fetchesFor(partition), written.Add(time.Second))
+	if got := metricValue(t, registry, `seagull_backbone_record_delay_seconds_count{topic="security.events.raw"}`); got != 2 {
+		t.Fatalf("%.0f records were timed, want the 2 past the committed position and not the one re-read", got)
+	}
+	if got := metricValue(t, registry, `seagull_backbone_record_delay_seconds_sum{topic="security.events.raw"}`); got != 2 {
+		t.Fatalf("the committed records waited %.0f s in all, want 1 s each", got)
 	}
 }
 

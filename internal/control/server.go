@@ -52,6 +52,10 @@ type ServerOptions struct {
 	DescriptorLimiter *ratelimit.Limiter
 	Rollouts          AgentRollouts
 	Dispositions      Dispositions
+	EnrollmentTokens  EnrollmentTokens
+	EnrollmentAddress string
+	EnrollmentTLS     *tls.Config
+	EnrollmentLimiter *ratelimit.Limiter
 	Trail             *Trail
 	Metrics           *Metrics
 	Instrumentation   *httpx.Instrumentation
@@ -97,6 +101,8 @@ type Server struct {
 	rollouts     AgentRollouts
 
 	dispositions Dispositions
+	tokens       EnrollmentTokens
+	enrollments  *ratelimit.Limiter
 	trail        *Trail
 }
 
@@ -207,6 +213,8 @@ func newServer(options ServerOptions) (*Server, error) {
 		rollouts:     options.Rollouts,
 
 		dispositions: options.Dispositions,
+		tokens:       options.EnrollmentTokens,
+		enrollments:  options.EnrollmentLimiter,
 		trail:        options.Trail,
 	}, nil
 }
@@ -229,6 +237,8 @@ func NewHandler(options ServerOptions) (http.Handler, error) {
 		return nil, errors.New("the control listener decides what a gateway admits and needs somewhere to say so")
 	case options.Dispositions == nil:
 		return nil, errors.New("the control listener records what people decide about vulnerabilities and needs somewhere to keep it")
+	case options.EnrollmentTokens == nil:
+		return nil, errors.New("the control listener mints enrollment tokens and needs somewhere to keep them")
 	}
 
 	server, err := newServer(options)
@@ -256,7 +266,7 @@ func (s *Server) routes() []route {
 		{http.MethodGet, SessionPath, "session_describe", Session(), s.describeSession()},
 		{http.MethodDelete, SessionPath, "session_revoke", Session(), s.revokeSession()},
 		{http.MethodGet, SessionsPath, "session_list", Session(), s.listSessions()},
-	}, slices.Concat(rulesetRoutes(s), alertRoutes(s), incidentRoutes(s), agentRoutes(s), certificateRoutes(s), policyRoutes(s), updateRoutes(s), rolloutRoutes(s), dispositionRoutes(s))...)
+	}, slices.Concat(rulesetRoutes(s), alertRoutes(s), incidentRoutes(s), agentRoutes(s), certificateRoutes(s), policyRoutes(s), updateRoutes(s), rolloutRoutes(s), dispositionRoutes(s), enrollmentTokenRoutes(s))...)
 }
 
 func (s *Server) descriptor() http.Handler {

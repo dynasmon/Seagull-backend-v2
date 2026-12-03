@@ -139,6 +139,8 @@ bindings:
 type controlPlane struct {
 	address        string
 	renewalAddress string
+	enrollAddress  string
+	tokens         *enrollingTokens
 	authority      *devpki.Authority
 	agentAuthority *devpki.Authority
 	bundleFile     string
@@ -246,7 +248,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	}
 
 	registered, told := newRegisteredAgents(), &announcedAdmissions{}
-	agentAuthority, signing, renewalMutual, bundleFile := agentDomain(t, directory)
+	agentAuthority, signing, renewalMutual, enrolling, bundleFile := agentDomain(t, directory)
 	policyKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate the policy signing key: %v", err)
@@ -256,6 +258,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	rollouts := newStartedRollouts(registered, updates)
 	updates.rollouts = rollouts
 	reported := &reportedStatus{newest: map[string]agentstatus.Report{}}
+	tokens := newEnrollingTokens(registered)
 	anchor := func() (*agentupdate.Root, error) { return agentupdate.Anchor(updateRoot, time.Now()) }
 
 	options := control.ServerOptions{
@@ -281,6 +284,10 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 		UpdateRoot:        anchor,
 		Rollouts:          rollouts,
 		Dispositions:      newKeptDispositions(),
+		EnrollmentTokens:  tokens,
+		EnrollmentAddress: "127.0.0.1:0",
+		EnrollmentTLS:     enrolling,
+		EnrollmentLimiter: ratelimit.NewLimiter(100, 100, 64),
 		Trail:             trail,
 		Metrics:           instruments,
 		Instrumentation:   platform.HTTP(),
@@ -299,6 +306,10 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	if err != nil {
 		t.Fatalf("build the renewal listener: %v", err)
 	}
+	enrollments, err := control.NewEnrollmentServer(options)
+	if err != nil {
+		t.Fatalf("build the enrollment listener: %v", err)
+	}
 	evaluator, err := control.NewRolloutEvaluator(control.RolloutEvaluatorOptions{
 		Rollouts: rollouts, Updates: updates, UpdateRoot: anchor, Reports: reported, Trail: trail,
 		Metrics: instruments, Logger: platform.Logger(), Every: 50 * time.Millisecond,
@@ -308,6 +319,7 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	}
 	platform.Add(listener)
 	platform.Add(renewals)
+	platform.Add(enrollments)
 	platform.Add(evaluator)
 	platform.Add(trail)
 
@@ -315,6 +327,8 @@ func startControlPlane(t *testing.T, limiter *ratelimit.Limiter, tolerance time.
 	running := &controlPlane{
 		address:        listener.Address(),
 		renewalAddress: renewals.Address(),
+		enrollAddress:  enrollments.Address(),
+		tokens:         tokens,
 		authority:      authority,
 		agentAuthority: agentAuthority,
 		bundleFile:     bundleFile,
@@ -615,7 +629,7 @@ func TestOnlyAnEngineerPublishesARulesetOverRealMutualTLS(t *testing.T) {
 // The renewal listener terminates the agent trust domain: the authority that
 // signs an agent's certificate is the same one its client certificate is
 // verified against, which is what makes a renewed certificate usable.
-func agentDomain(t *testing.T, directory string) (*devpki.Authority, *pki.Authority, *tls.Config, string) {
+func agentDomain(t *testing.T, directory string) (*devpki.Authority, *pki.Authority, *tls.Config, *tls.Config, string) {
 	t.Helper()
 
 	authority, err := devpki.NewAuthority("Seagull Agent Test CA", time.Hour)
@@ -647,5 +661,5 @@ func agentDomain(t *testing.T, directory string) (*devpki.Authority, *pki.Author
 	if err != nil {
 		t.Fatalf("read the signing authority: %v", err)
 	}
-	return authority, signing, mutual, bundleFile
+	return authority, signing, mutual, material.ServerConfig(), bundleFile
 }

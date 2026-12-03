@@ -250,6 +250,10 @@ func controlAPI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	enrollmentTransport, err := enrollingTransport(settings)
+	if err != nil {
+		return err
+	}
 
 	signers, accepted, err := agentPolicySigners(settings)
 	if err != nil {
@@ -284,8 +288,13 @@ func controlAPI(ctx context.Context) error {
 		RenewalLimiter: ratelimit.NewLimiter(
 			settings.renewalsPerSecond, settings.renewalBurst, settings.trackedRenewalAgent),
 		ReplacedTolerance: settings.replacedTolerance,
-		Policies:          raised.AgentPolicies(),
-		PolicySigners:     signers,
+		EnrollmentTokens:  raised.EnrollmentTokens(),
+		EnrollmentAddress: settings.enrollmentAddress,
+		EnrollmentTLS:     enrollmentTransport,
+		EnrollmentLimiter: ratelimit.NewLimiter(
+			settings.enrollmentsPerSecond, settings.enrollmentBurst, settings.trackedEnrolling),
+		Policies:      raised.AgentPolicies(),
+		PolicySigners: signers,
 		PolicyLimiter: ratelimit.NewLimiter(
 			settings.policyPullsPerSecond, settings.policyPullBurst, settings.trackedPolicyAgents),
 		Updates:    raised.AgentUpdates(),
@@ -314,6 +323,10 @@ func controlAPI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	enrollments, err := control.NewEnrollmentServer(options)
+	if err != nil {
+		return err
+	}
 
 	policy := registry.Current()
 	platform.Logger().Info("control_api_configured",
@@ -334,6 +347,7 @@ func controlAPI(ctx context.Context) error {
 		slog.Duration("liveness_backdating", settings.livenessBackdating),
 		slog.Any("permissions_not_shown_to_callers", control.Unnamed()),
 		slog.String("renewal_address", renewals.Address()),
+		slog.String("enrollment_address", enrollments.Address()),
 		slog.String("agent_authority", authority.Subject()),
 		slog.Time("agent_authority_expires_at", authority.NotAfter()),
 		slog.Duration("agent_certificate_lifetime", settings.certificateLife),
@@ -349,6 +363,7 @@ func controlAPI(ctx context.Context) error {
 	platform.Add(published.follower(platform.Logger(), rulesetsRecorded.poke))
 	platform.Add(listener)
 	platform.Add(renewals)
+	platform.Add(enrollments)
 	platform.Add(announcer)
 	platform.Add(carrier)
 	platform.Add(trail)
@@ -399,13 +414,23 @@ func mutualTransport(settings configuration) (*tls.Config, error) {
 
 // The renewal listener terminates the agent trust domain and the one above it
 // terminates the operator domain, so an agent key cannot reach the administrative
-// surface and an operator key cannot renew an agent's certificate.
+// surface and an operator key cannot renew an agent's certificate. The enrollment
+// listener presents the same server identity and asks for no certificate: an
+// installation enrolling holds none yet.
 func agentTransport(settings configuration) (*tls.Config, error) {
 	material, err := tlsx.NewMaterial(settings.renewalCertFile, settings.renewalKeyFile, settings.agentCAFile)
 	if err != nil {
 		return nil, err
 	}
 	return material.MutualServerConfig()
+}
+
+func enrollingTransport(settings configuration) (*tls.Config, error) {
+	material, err := tlsx.NewMaterial(settings.renewalCertFile, settings.renewalKeyFile, "")
+	if err != nil {
+		return nil, err
+	}
+	return material.ServerConfig(), nil
 }
 
 // The private key is read once and kept in this process. A control plane that

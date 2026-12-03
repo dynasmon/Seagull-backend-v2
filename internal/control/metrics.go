@@ -44,6 +44,8 @@ type Metrics struct {
 	readings    *prometheus.CounterVec
 	gated       *prometheus.CounterVec
 	disposals   *prometheus.CounterVec
+	tokens      *prometheus.CounterVec
+	enrollments *prometheus.CounterVec
 	fleet       *prometheus.GaugeVec
 	fleetReads  *prometheus.CounterVec
 	findings    *prometheus.GaugeVec
@@ -231,6 +233,18 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Name:      "vulnerability_dispositions_total",
 			Help:      "Dispositions people recorded, by kind, the ones they withdrew, and the requests refused.",
 		}, []string{"outcome"}),
+		tokens: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "control",
+			Name:      "enrollment_tokens_total",
+			Help:      "Enrollment tokens operators minted and revoked, and the requests refused.",
+		}, []string{"outcome"}),
+		enrollments: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "control",
+			Name:      "agent_enrollments_total",
+			Help:      "Installations that enrolled with a token, those answered again after a lost answer, and the enrollments refused, by why.",
+		}, []string{"outcome"}),
 		fleet: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: "control",
@@ -302,7 +316,7 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 		instruments.instructed, instruments.handed,
 		instruments.authorized, instruments.offered, instruments.downloaded,
 		instruments.inForce, instruments.readings, instruments.gated,
-		instruments.disposals, instruments.fleet, instruments.fleetReads, instruments.findings,
+		instruments.disposals, instruments.tokens, instruments.enrollments, instruments.fleet, instruments.fleetReads, instruments.findings,
 		instruments.carried, instruments.uncarried, instruments.presented,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Namespace: metrics.Namespace,
@@ -507,6 +521,18 @@ func (m *Metrics) rolloutGated(step string) {
 func (m *Metrics) disposed(outcome string) {
 	if m != nil {
 		m.disposals.WithLabelValues(outcome).Inc()
+	}
+}
+
+func (m *Metrics) enrollmentToken(outcome string) {
+	if m != nil {
+		m.tokens.WithLabelValues(outcome).Inc()
+	}
+}
+
+func (m *Metrics) enrolled(outcome string) {
+	if m != nil {
+		m.enrollments.WithLabelValues(outcome).Inc()
 	}
 }
 

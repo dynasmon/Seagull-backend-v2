@@ -870,6 +870,10 @@ detection away from somebody's triage.
 | `SEAGULL_CONTROL_API_AGENT_ROLLOUT_INTERVAL` | `30s` | how often the control plane reads how far every rollout in force went, and opens a wave or pauses one on what it read; between 5 seconds and 10 minutes. Read only where an update root is configured |
 | `SEAGULL_CONTROL_API_FLEET_INTERVAL` | `30s` | how often the control plane counts the agents the registry admits by liveness; between 5 seconds and 10 minutes, and a reading that takes longer is abandoned |
 | `SEAGULL_CONTROL_API_REPLACED_CERTIFICATE_TOLERANCE` | `1m` | how long after the registry bound a renewal the agent listener still serves the certificate it replaced; `5s` to `10m` ([ADR 58](decisions/0058-a-listener-admits-an-agent-only-on-the-certificate-in-force.md)) |
+| `SEAGULL_CONTROL_API_ENROLLMENT_ADDRESS` | `127.0.0.1:8447` | the enrollment listener; it presents the renewal listener's certificate and asks for none |
+| `SEAGULL_CONTROL_API_ENROLLMENT_INTERVAL` | `10s` | how often one source address may enroll; `100ms` to `1h` |
+| `SEAGULL_CONTROL_API_ENROLLMENT_BURST` | `4` | enrollments one source address may ask for at once above that |
+| `SEAGULL_CONTROL_API_TRACKED_ENROLLING_SOURCES` | `8192` | source addresses whose enrollments are counted at once |
 
 The control plane authenticates a caller by certificate, so it has no plaintext
 mode and no mode without a caller authority: without one there is nobody to be
@@ -949,6 +953,20 @@ records it wrote, by action and whether the outbox took them, the ones carried t
 seagull_control_audit_records_total{action,outcome="recorded|unwritten"}
 seagull_control_audit_announced_total{outcome="published|refused|unrecorded"}
 seagull_control_audit_outstanding
+```
+
+An installation enrolls with a token an operator minted, on a listener that
+asks it for no certificate, and becomes the agent the token names: the one it
+was minted for, or its prefix and the first twelve bytes of the SHA-256 of the
+key it asked with. The token's secret is shown once and kept as a digest; the
+token and the key are answered again with the certificate they were issued
+while it is still the agent's. See
+[ADR 63](decisions/0063-an-installation-enrolls-with-a-token-that-names-what-it-becomes.md).
+The tokens operators minted and revoked, and the enrollments, by outcome:
+
+```text
+seagull_control_enrollment_tokens_total{outcome="minted|revoked|refused"}
+seagull_control_agent_enrollments_total{outcome="enrolled|answered_again|unknown|expired|revoked|used_up|superseded|refused|rate_limited|failed"}
 ```
 
 It holds the agent policies operators publish and never signs one: the signers

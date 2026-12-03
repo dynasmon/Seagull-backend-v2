@@ -53,7 +53,7 @@ not. The agent is released separately, and the messages the two exchange live in
 - **Audit trail**: every administrative change, session, refusal and question of the read plane is recorded where it is decided, chained per tenant by one writer, sealed with a key no audited process holds, verified from its newest seal and pruned only through a seal that verified; read with `audit:read`. [ADR 62](docs/decisions/0062-the-audit-trail-is-a-chain-per-tenant-made-from-a-topic-by-its-one-writer.md)
 - **Store users**: every process reaches ClickHouse as its own user, which reads the tables its code reads and adds to the ones it writes, and nothing else; only the audit writer adds to the audit trail. [ADR 61](docs/decisions/0061-a-component-reaches-the-store-as-itself-and-is-held-to-its-grant.md)
 - **Agent registry**: register, activate, disable, revoke and decommission agents. The gateway enforces a revocation within 30 seconds without a database lookup and admits only the certificate in force. [ADR 24](docs/decisions/0024-an-agent-is-registered-by-the-control-plane-and-refused-by-the-gateway.md), [26](docs/decisions/0026-an-agent-sends-into-the-tenant-it-was-registered-in.md), [46](docs/decisions/0046-a-revocation-is-enforced-within-the-bound-a-gateway-confirms-its-roster-by.md), [58](docs/decisions/0058-a-listener-admits-an-agent-only-on-the-certificate-in-force.md)
-- **Agent certificates**: the control plane signs and renews them. [ADR 25](docs/decisions/0025-the-platform-signs-the-identity-it-binds.md)
+- **Agent certificates**: the control plane signs and renews them, and an installation enrolls itself with a token an operator minted for one agent or for a prefix. [ADR 25](docs/decisions/0025-the-platform-signs-the-identity-it-binds.md), [63](docs/decisions/0063-an-installation-enrolls-with-a-token-that-names-what-it-becomes.md)
 - **Agent policies and assessments**: policies signed off the platform change how agents run and which host checks they assess. [ADR 29](docs/decisions/0029-an-agent-policy-is-signed-off-the-platform.md), [33](docs/decisions/0033-a-posture-is-the-newest-assessment-of-checks-an-operator-signed.md)
 - **Agent updates**: releases signed off the platform, after The Update Framework, rolled out to a tenant in waves that pause on reported failures. [ADR 31](docs/decisions/0031-an-agent-release-is-authorized-off-the-platform.md), [32](docs/decisions/0032-a-rollout-opens-a-release-wave-by-wave-and-pauses-on-what-agents-report.md)
 - **Fleet health**: liveness from status reports, and findings for a silent agent, a copied installation, a shared identity and a replaced certificate in use. [ADR 30](docs/decisions/0030-an-agent-is-alive-while-its-reports-arrive.md), [56](docs/decisions/0056-a-finding-about-an-agent-is-a-record-of-its-own-judged-only-while-the-platform-listens.md), [57](docs/decisions/0057-a-place-is-a-run-and-a-renewal-is-refused-before-it-is-signed.md)
@@ -132,7 +132,8 @@ An agent on another machine needs the server certificates to name this one:
 
 ```bash
 make dev-pki HOSTS=localhost,127.0.0.1,192.0.2.10
-SEAGULL_GATEWAY_PUBLISH=0.0.0.0:8443 SEAGULL_CONTROL_API_RENEWAL_PUBLISH=0.0.0.0:8446 make up
+SEAGULL_GATEWAY_PUBLISH=0.0.0.0:8443 SEAGULL_CONTROL_API_RENEWAL_PUBLISH=0.0.0.0:8446 \
+  SEAGULL_CONTROL_API_ENROLLMENT_PUBLISH=0.0.0.0:8447 make up
 ```
 
 Its `platform-ca.pem` is `.local/pki/agent-trust.pem`. Policies and updates are

@@ -23,15 +23,27 @@ type Metrics struct {
 }
 
 func NewMetrics(registry *metrics.Registry) *Metrics {
-	gauge := func(name, help string) prometheus.Gauge {
-		return prometheus.NewGauge(prometheus.GaugeOpts{Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: name, Help: help})
-	}
 	instruments := &Metrics{
-		agents:      gauge("agents", "Agents the judge holds the newest report of."),
-		listening:   gauge("listening", "Whether the judge confirmed it reads the end of the status log while a gateway admits, which is when it judges silence."),
-		serving:     gauge("serving_gateways", "Gateways whose newest beacon said they admit, within three of their intervals."),
-		behind:      gauge("status_behind_records", "Records of the status log the judge had not read when it last asked."),
-		unpublished: gauge("unpublished_decisions", "Decisions the backbone has not taken yet, published again at every sweep."),
+		agents: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "agents",
+			Help: "Agents the judge holds the newest report of.",
+		}),
+		listening: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "listening",
+			Help: "Whether the judge confirmed it reads the end of the status log while a gateway admits, which is when it judges silence.",
+		}),
+		serving: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "serving_gateways",
+			Help: "Gateways whose newest beacon said they admit, within three of their intervals.",
+		}),
+		behind: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "status_behind_records",
+			Help: "Records of the status log the judge had not read when it last asked.",
+		}),
+		unpublished: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "unpublished_decisions",
+			Help: "Decisions the backbone has not taken yet, published again at every sweep.",
+		}),
 		open: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metrics.Namespace, Subsystem: "fleetjudge", Name: "open_findings",
 			Help: "Findings this judge holds open, by kind.",

@@ -82,6 +82,14 @@ func (a *Authority) NotAfter() time.Time { return a.certificate.NotAfter }
 // The identity this returns is the one the registry validates and records, so
 // what was signed and what was bound cannot disagree.
 func (a *Authority) Sign(subject string, requestPEM []byte, validity time.Duration, at time.Time) (Issued, error) {
+	return a.sign(subject, requestPEM, validity, at, false)
+}
+
+func (a *Authority) Enroll(subject string, requestPEM []byte, validity time.Duration, at time.Time) (Issued, error) {
+	return a.sign(subject, requestPEM, validity, at, true)
+}
+
+func (a *Authority) sign(subject string, requestPEM []byte, validity time.Duration, at time.Time, unnamed bool) (Issued, error) {
 	if validity < MinValidity || validity > MaxValidity {
 		return Issued{}, fmt.Errorf("%w: %s is outside %s to %s",
 			ErrUnusableValidity, validity, MinValidity, MaxValidity)
@@ -96,7 +104,7 @@ func (a *Authority) Sign(subject string, requestPEM []byte, validity time.Durati
 		notAfter = a.certificate.NotAfter
 	}
 
-	asked, err := parseRequest(requestPEM, subject)
+	asked, err := parseRequest(requestPEM, subject, unnamed)
 	if err != nil {
 		return Issued{}, err
 	}

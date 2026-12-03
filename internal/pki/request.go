@@ -18,7 +18,7 @@ const (
 
 var ErrMalformedRequest = errors.New("the certificate signing request cannot be signed")
 
-func parseRequest(requestPEM []byte, subject string) (*x509.CertificateRequest, error) {
+func readRequest(requestPEM []byte) (*x509.CertificateRequest, error) {
 	if len(requestPEM) == 0 {
 		return nil, fmt.Errorf("%w: it is empty", ErrMalformedRequest)
 	}
@@ -39,22 +39,47 @@ func parseRequest(requestPEM []byte, subject string) (*x509.CertificateRequest, 
 	if err := asked.CheckSignature(); err != nil {
 		return nil, fmt.Errorf("%w: it is not signed by the key it carries: %v", ErrMalformedRequest, err)
 	}
-	if asked.Subject.CommonName != subject {
+	return asked, usable(asked.PublicKey)
+}
+
+func parseRequest(requestPEM []byte, subject string, unnamed bool) (*x509.CertificateRequest, error) {
+	asked, err := readRequest(requestPEM)
+	if err != nil {
+		return nil, err
+	}
+	if asked.Subject.CommonName != subject && (!unnamed || asked.Subject.CommonName != "") {
 		return nil, fmt.Errorf("%w: it names %q and the certificate is for %q",
 			ErrMalformedRequest, asked.Subject.CommonName, subject)
 	}
-	return asked, usable(asked.PublicKey)
+	return asked, nil
 }
 
 // What a renewal asks with is named before anything is signed for it, as Sign
 // names it, so the registry can refuse it without the authority spending a
 // signature and a serial number on a certificate nobody receives.
 func Requested(requestPEM []byte, subject string) (string, error) {
-	asked, err := parseRequest(requestPEM, subject)
+	asked, err := parseRequest(requestPEM, subject, false)
 	if err != nil {
 		return "", err
 	}
 	return requested(asked), nil
+}
+
+// What an installation enrolling itself asks with: the public key, in its DER
+// SubjectPublicKeyInfo, that a token naming installations by a prefix names it
+// by, and the name the request carries, which may be empty, since the name is
+// the token's to give and not the installation's.
+type Enrollment struct {
+	PublicKey []byte
+	Named     string
+}
+
+func Enrolling(requestPEM []byte) (Enrollment, error) {
+	asked, err := readRequest(requestPEM)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	return Enrollment{PublicKey: asked.RawSubjectPublicKeyInfo, Named: asked.Subject.CommonName}, nil
 }
 
 // A weak key signed once is trusted for the whole life of the certificate, so

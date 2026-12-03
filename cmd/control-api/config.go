@@ -37,6 +37,11 @@ type configuration struct {
 	trackedRenewalAgent int
 	replacedTolerance   time.Duration
 
+	enrollmentAddress    string
+	enrollmentsPerSecond float64
+	enrollmentBurst      int
+	trackedEnrolling     int
+
 	policySignersFile    string
 	policyPullsPerSecond float64
 	policyPullBurst      int
@@ -105,6 +110,10 @@ func load(parser *config.Parser) (configuration, error) {
 		trackedRenewalAgent: parser.Int("SEAGULL_CONTROL_API_TRACKED_RENEWING_AGENTS", 8192, 1, 1_000_000),
 		replacedTolerance:   parser.Duration("SEAGULL_CONTROL_API_REPLACED_CERTIFICATE_TOLERANCE", time.Minute, 5*time.Second, 10*time.Minute),
 
+		enrollmentAddress: parser.String("SEAGULL_CONTROL_API_ENROLLMENT_ADDRESS", "127.0.0.1:8447"),
+		enrollmentBurst:   parser.Int("SEAGULL_CONTROL_API_ENROLLMENT_BURST", 4, 1, 1_000),
+		trackedEnrolling:  parser.Int("SEAGULL_CONTROL_API_TRACKED_ENROLLING_SOURCES", 8192, 1, 1_000_000),
+
 		policySignersFile:   parser.FilePath("SEAGULL_CONTROL_API_AGENT_POLICY_SIGNERS", ""),
 		policyPullBurst:     parser.Int("SEAGULL_CONTROL_API_AGENT_POLICY_BURST", 4, 1, 1_000),
 		trackedPolicyAgents: parser.Int("SEAGULL_CONTROL_API_TRACKED_POLICY_AGENTS", 8192, 1, 1_000_000),
@@ -151,6 +160,8 @@ func load(parser *config.Parser) (configuration, error) {
 	loaded.ratePerSecond, loaded.rateLimited = float64(rate), limited
 	loaded.renewalsPerSecond = 1 / parser.Duration("SEAGULL_CONTROL_API_RENEWAL_INTERVAL",
 		time.Minute, time.Second, 24*time.Hour).Seconds()
+	loaded.enrollmentsPerSecond = 1 / parser.Duration("SEAGULL_CONTROL_API_ENROLLMENT_INTERVAL",
+		10*time.Second, 100*time.Millisecond, time.Hour).Seconds()
 	loaded.policyPullsPerSecond = 1 / parser.Duration("SEAGULL_CONTROL_API_AGENT_POLICY_INTERVAL",
 		30*time.Second, time.Second, 24*time.Hour).Seconds()
 	loaded.updatePullsPerSecond = 1 / parser.Duration("SEAGULL_CONTROL_API_AGENT_UPDATE_INTERVAL",

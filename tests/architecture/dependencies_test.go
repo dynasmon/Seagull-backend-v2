@@ -55,6 +55,7 @@ var layers = map[string]layer{
 	"internal/detectionstore":    capability,
 	"internal/devpki":            development,
 	"internal/disposition":       domain,
+	"internal/enrollment":        domain,
 	"internal/event":             domain,
 	"internal/eventstore":        capability,
 	"internal/finding":           domain,

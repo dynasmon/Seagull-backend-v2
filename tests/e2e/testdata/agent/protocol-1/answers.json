@@ -1,6 +1,6 @@
 {
   "protocol": 1,
-  "contracts": "v0.29.0",
+  "contracts": "v0.30.0",
   "answers": [
     {
       "name": "events-accepted",

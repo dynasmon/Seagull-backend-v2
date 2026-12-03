@@ -151,6 +151,7 @@ func (s *Store) VerifySchema(ctx context.Context) error {
 		agentPoliciesTable, agentPolicyTargetsTable,
 		dispositionsTable, withdrawalsTable,
 		auditOutboxTable, auditDerivedTable,
+		enrollmentTokensTable, agentEnrollmentsTable,
 	} {
 		var present bool
 		err := s.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&present)

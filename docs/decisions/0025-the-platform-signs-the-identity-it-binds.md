@@ -13,6 +13,12 @@
 > and a renewal never fails closed: a listener behind it answers the new
 > certificate so the agent sends again.
 
+> Amended by [ADR 63](0063-an-installation-enrolls-with-a-token-that-names-what-it-becomes.md):
+> bootstrap tokens are built. An operator mints a token for one registered agent
+> or for a prefix and a count, and an installation enrolls with it on a third
+> listener that asks for no certificate, as the agent the token names. An agent
+> whose certificate lapsed is enrolled again by a token naming it, with a new key.
+
 ## Context
 
 [ADR 2](0002-identity-comes-from-the-certificate.md) settled that an agent is

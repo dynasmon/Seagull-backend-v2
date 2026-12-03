@@ -57,14 +57,8 @@ func (a *Agents) Register(ctx context.Context, asked *agentv1.Registration, acto
 	}
 	defer func() { _ = transaction.Rollback(ctx) }()
 
-	if _, err := transaction.Exec(ctx, insertAgent, storedAgent(registered)...); err != nil {
-		if duplicate(err) {
-			return nil, fmt.Errorf("%w: %s", agent.ErrRegistered, registered.GetAgentId())
-		}
-		return nil, fmt.Errorf("register agent %s: %w", registered.GetAgentId(), err)
-	}
-	if _, err := transaction.Exec(ctx, insertAgentTransition, agentTrail(line)...); err != nil {
-		return nil, fmt.Errorf("record the registration of agent %s: %w", registered.GetAgentId(), err)
+	if err := registerWithin(ctx, transaction, registered, line); err != nil {
+		return nil, err
 	}
 	draft.Target, draft.Tenant = registered.GetAgentId(), registered.GetTenantId()
 	draft.Change = audit.Change{After: agentState(registered.GetState())}
@@ -75,6 +69,19 @@ func (a *Agents) Register(ctx context.Context, asked *agentv1.Registration, acto
 		return nil, fmt.Errorf("commit the registration of agent %s: %w", registered.GetAgentId(), err)
 	}
 	return registered, nil
+}
+
+func registerWithin(ctx context.Context, transaction pgx.Tx, registered *agentv1.Agent, line *agentv1.Transition) error {
+	if _, err := transaction.Exec(ctx, insertAgent, storedAgent(registered)...); err != nil {
+		if duplicate(err) {
+			return fmt.Errorf("%w: %s", agent.ErrRegistered, registered.GetAgentId())
+		}
+		return fmt.Errorf("register agent %s: %w", registered.GetAgentId(), err)
+	}
+	if _, err := transaction.Exec(ctx, insertAgentTransition, agentTrail(line)...); err != nil {
+		return fmt.Errorf("record the registration of agent %s: %w", registered.GetAgentId(), err)
+	}
+	return nil
 }
 
 // Everything the registry has decided and the admission log has not been told,
@@ -300,32 +307,54 @@ func (a *Agents) move(ctx context.Context, id string, asked agent.Move, draft au
 	}
 	defer func() { _ = transaction.Rollback(ctx) }()
 
+	held, moved, err := moveWithin(ctx, transaction, id, asked, query, arguments)
+	if err != nil {
+		return nil, err
+	}
+	draft.Target, draft.Tenant = moved.GetAgentId(), moved.GetTenantId()
+	draft.Change = audit.Change{Before: agentState(held.GetState()), After: agentState(moved.GetState())}
+	if asked.Identity != nil || asked.Renewal {
+		draft.Change = audit.Change{
+			Before: held.GetIdentity().GetFingerprintSha256(),
+			After:  moved.GetIdentity().GetFingerprintSha256(),
+		}
+	}
+	if err := recordAudit(ctx, transaction, draft); err != nil {
+		return nil, err
+	}
+	if err := transaction.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit the move of agent %s: %w", id, err)
+	}
+	return moved, nil
+}
+
+func moveWithin(ctx context.Context, transaction pgx.Tx, id string, asked agent.Move, query string, arguments []any) (*agentv1.Agent, *agentv1.Agent, error) {
 	rows, err := transaction.Query(ctx, query, arguments...)
 	if err != nil {
-		return nil, fmt.Errorf("read agent %s: %w", id, err)
+		return nil, nil, fmt.Errorf("read agent %s: %w", id, err)
 	}
 	held, err := pgx.CollectRows(rows, restoreAgent)
 	if err != nil {
-		return nil, fmt.Errorf("read agent %s: %w", id, err)
+		return nil, nil, fmt.Errorf("read agent %s: %w", id, err)
 	}
 	if len(held) == 0 {
-		return nil, agent.ErrUnknown
+		return nil, nil, agent.ErrUnknown
 	}
 	if asked.Renewal {
 		if asked.Bound, err = boundAnswer(ctx, transaction, held[0].GetAgentId()); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	moved, line, err := agent.Apply(held[0], asked)
 	if asked.Renewal && errors.Is(err, agent.ErrCertificateReplaced) {
 		if recorded := replacedCommitted(ctx, transaction, held[0], asked.At, ""); recorded != nil {
-			return nil, recorded
+			return nil, nil, recorded
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	replaced := agent.Replacing(held[0], asked)
@@ -348,36 +377,22 @@ func (a *Agents) move(ctx context.Context, id string, asked agent.Move, draft au
 		asked.Identity != nil, replaced.Fingerprint, replacedAt,
 	); err != nil {
 		if duplicate(err) {
-			return nil, fmt.Errorf("%w: that certificate is bound to another agent", agent.ErrMalformedIdentity)
+			return nil, nil, fmt.Errorf("%w: that certificate is bound to another agent", agent.ErrMalformedIdentity)
 		}
-		return nil, fmt.Errorf("move agent %s: %w", id, err)
+		return nil, nil, fmt.Errorf("move agent %s: %w", id, err)
 	}
 	if _, err := transaction.Exec(ctx, insertAgentTransition, agentTrail(line)...); err != nil {
-		return nil, fmt.Errorf("record the move of agent %s: %w", id, err)
+		return nil, nil, fmt.Errorf("record the move of agent %s: %w", id, err)
 	}
 	if signed := agent.Certificate(moved, asked); signed != nil {
 		if err := recordCertificate(ctx, transaction, signed, agent.Answering(asked), asked.At); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := replacedEnded(ctx, transaction, held[0], moved, asked.At); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	draft.Target, draft.Tenant = moved.GetAgentId(), moved.GetTenantId()
-	draft.Change = audit.Change{Before: agentState(held[0].GetState()), After: agentState(moved.GetState())}
-	if asked.Identity != nil || asked.Renewal {
-		draft.Change = audit.Change{
-			Before: held[0].GetIdentity().GetFingerprintSha256(),
-			After:  moved.GetIdentity().GetFingerprintSha256(),
-		}
-	}
-	if err := recordAudit(ctx, transaction, draft); err != nil {
-		return nil, err
-	}
-	if err := transaction.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit the move of agent %s: %w", id, err)
-	}
-	return moved, nil
+	return held[0], moved, nil
 }
 
 func storedAgent(one *agentv1.Agent) []any {

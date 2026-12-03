@@ -302,6 +302,42 @@ func TestConsumerLagInSecondsGrowsWhileABatchIsNotYetDurable(t *testing.T) {
 	}
 }
 
+const readInTests = "security.integration.read"
+
+func readerMetrics() *broker.ConsumerMetrics {
+	return broker.NewConsumerMetrics(metrics.New("integration"))
+}
+
+func TestAQuarantineCountsWhatTheBackboneTookByTheTopicItWasReadFrom(t *testing.T) {
+	addresses := brokers(t)
+	registry := metrics.New("integration")
+	refused, err := broker.NewQuarantine(broker.Config{
+		Brokers: addresses, Topic: temporaryTopic(t, addresses), MaxMessageBytes: temporaryCarriage, ClientID: "integration-test",
+	}, "security.events.raw", broker.NewConsumerMetrics(registry))
+	if err != nil {
+		t.Fatalf("build the quarantine: %v", err)
+	}
+	t.Cleanup(refused.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := refused.Publish(ctx, []broker.Refused{
+		{Key: []byte("web-01"), Value: []byte("not an event"), Reason: "undecodable"},
+		{Key: []byte("web-02"), Value: []byte("not an event either"), Reason: "undecodable"},
+	}); err != nil {
+		t.Fatalf("quarantine two records: %v", err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if err := refused.Publish(stopped, []broker.Refused{{Key: []byte("web-03"), Value: []byte("never taken"), Reason: "undecodable"}}); err == nil {
+		t.Fatal("a quarantine whose caller had stopped took a record")
+	}
+
+	if got := scraped(t, registry, `seagull_backbone_records_quarantined_total{topic="security.events.raw"}`); got != 2 {
+		t.Fatalf("the quarantine counts %.0f records, want the 2 the backbone took and not the one it never did", got)
+	}
+}
+
 func waitForConsumerLagSeconds(t *testing.T, registry *metrics.Registry, topic string, above float64) float64 {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)

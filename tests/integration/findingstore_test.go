@@ -256,7 +256,7 @@ func TestAFindingPublishedTwiceIsKeptOnceAndOneTheContractRefusesIsQuarantined(t
 	}
 	t.Cleanup(consumer.Close)
 
-	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: quarantineTopic, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"})
+	refused, err := broker.NewQuarantine(broker.Config{Brokers: addresses, Topic: quarantineTopic, MaxMessageBytes: temporaryCarriage, ClientID: "integration-test"}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

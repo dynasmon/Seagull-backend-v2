@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 
@@ -20,16 +21,25 @@ type Refused struct {
 }
 
 type Quarantine struct {
-	client *kgo.Client
-	topic  string
+	client  *kgo.Client
+	topic   string
+	source  string
+	metrics *ConsumerMetrics
 }
 
-func NewQuarantine(config Config) (*Quarantine, error) {
+func NewQuarantine(config Config, source string, metrics *ConsumerMetrics) (*Quarantine, error) {
+	switch {
+	case source == "":
+		return nil, errors.New("a quarantine needs the topic its records were read from")
+	case metrics == nil:
+		return nil, errors.New("a quarantine needs the metrics of the reader it serves")
+	}
 	client, err := newProducerClient(config)
 	if err != nil {
 		return nil, err
 	}
-	return &Quarantine{client: client, topic: config.Topic}, nil
+	metrics.quarantining(source)
+	return &Quarantine{client: client, topic: config.Topic, source: source, metrics: metrics}, nil
 }
 
 // The value is the record exactly as it arrived, so it stays replayable. The
@@ -58,6 +68,7 @@ func (q *Quarantine) Publish(ctx context.Context, refused []Refused) error {
 	if err := q.client.ProduceSync(ctx, records...).FirstErr(); err != nil {
 		return fmt.Errorf("quarantine to %s: %w", q.topic, err)
 	}
+	q.metrics.quarantined(q.source, len(records))
 	return nil
 }
 

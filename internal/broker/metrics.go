@@ -15,6 +15,7 @@ func label(partition int32) string { return strconv.FormatInt(int64(partition), 
 
 type ConsumerMetrics struct {
 	records      *prometheus.CounterVec
+	quarantines  *prometheus.CounterVec
 	fetches      *prometheus.CounterVec
 	commits      prometheus.Counter
 	lagRefreshes *prometheus.CounterVec
@@ -48,6 +49,12 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 			Subsystem: "backbone",
 			Name:      "records_fetched_total",
 			Help:      "Records fetched from the backbone.",
+		}, []string{"topic"}),
+		quarantines: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "records_quarantined_total",
+			Help:      "Records this reader could not process and the quarantine took, by the topic they were read from.",
 		}, []string{"topic"}),
 		fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
@@ -113,6 +120,7 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 	}
 	registry.MustRegister(
 		instruments.records,
+		instruments.quarantines,
 		instruments.fetches,
 		instruments.commits,
 		instruments.lagRefreshes,
@@ -237,6 +245,12 @@ func (m *ConsumerMetrics) tracks(topic string) bool {
 func (m *ConsumerMetrics) publishLocked(key lagPartition, position lagPosition) {
 	lag := max(position.end-position.next, 0)
 	m.lag.WithLabelValues(key.topic, label(key.partition)).Set(float64(lag))
+}
+
+func (m *ConsumerMetrics) quarantining(topic string) { m.quarantines.WithLabelValues(topic) }
+
+func (m *ConsumerMetrics) quarantined(topic string, records int) {
+	m.quarantines.WithLabelValues(topic).Add(float64(records))
 }
 
 func (m *ConsumerMetrics) fetchFailed(topic string, partition int32) {

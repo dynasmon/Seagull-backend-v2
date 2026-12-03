@@ -112,6 +112,11 @@ refused commit means the batch is delivered again, which every reader is built
 to take. A reader is handed partitions and gives them back as replicas come and
 go.
 
+A reader that quarantines what it cannot process counts it by the topic it read
+it from, once the quarantine has taken it, so the share of what a reader read
+that it could not process is one ratio for every reader; a reader that
+quarantines nothing exports no series.
+
 The lag in seconds is the age, by the clock of the process that published it,
 of the oldest record the reader holds and has not committed. It is set every
 five seconds with the end offsets, so a reader that cannot make a batch durable
@@ -124,6 +129,7 @@ by its fetch errors and its lag in records.
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |
 | `seagull_backbone_records_fetched_total` | counter | `topic` | Records fetched from the backbone; a record delivered again is counted again. |
+| `seagull_backbone_records_quarantined_total` | counter | `topic` | Records this reader could not process and the quarantine took, by the topic they were read from; a record delivered again and refused again is counted again. |
 | `seagull_backbone_fetch_errors_total` | counter | `topic`, `partition` | Failed fetches, by topic and partition. |
 | `seagull_backbone_commit_errors_total` | counter | — | Refused attempts to advance the group position. |
 | `seagull_backbone_consumer_lag_records` | gauge | `topic`, `partition` | Records between the committed processing position and the end of the partition. |

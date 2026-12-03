@@ -89,7 +89,7 @@ func TestAnAdmittedBatchReachesTheStore(t *testing.T) {
 		Topic:           quarantineTopic,
 		MaxMessageBytes: temporaryCarriage,
 		ClientID:        "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestAnAdmittedInventoryBatchReachesTheCurrentAssetState(t *testing.T) {
 		Topic:           quarantineTopic,
 		MaxMessageBytes: temporaryCarriage,
 		ClientID:        "integration-test",
-	})
+	}, readInTests, readerMetrics())
 	if err != nil {
 		t.Fatalf("build the quarantine publisher: %v", err)
 	}

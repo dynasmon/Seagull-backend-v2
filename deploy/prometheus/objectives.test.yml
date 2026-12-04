@@ -1,0 +1,632 @@
+rule_files:
+  - objectives.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a tenth of the event batches acknowledged late pages, warns once it has lasted, and both end once it is over
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0+90x20 1900+100x39'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="accepted"}'
+        values: '0+100x60'
+    promql_expr_test:
+      - expr: round(job:seagull_ingest_batches_late:ratio_rate5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="ingest-gateway"}'
+            value: 0.1
+      - expr: round(job:seagull_ingest_batches_late:ratio_rate30m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="ingest-gateway"}'
+            value: 0.1
+      - expr: round(job:seagull_ingest_batches_late:ratio_rate1h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="ingest-gateway"}'
+            value: 0.1
+      - expr: round(job:seagull_ingest_batches_late:ratio_rate6h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="ingest-gateway"}'
+            value: 0.1
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ingest-gateway
+            exp_annotations:
+              summary: '10% of the event batches of the last hour were not acknowledged durable within a second'
+              description: &acknowledgement >-
+                The objective is 99.9% of the event batches the gateways try to
+                make durable acknowledged within a second over 28 days, and this
+                pace spends its budget in under two days (critical) or five
+                (warning). A batch the backbone did not take was answered 503
+                backbone_unavailable and logged as batch_not_durable; how long the
+                others took is in seagull_ingest_publish_duration_seconds. Agents
+                keep what was not acknowledged and send it again: it is late, not
+                lost.
+      - eval_time: 20m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ingest-gateway
+            exp_annotations:
+              summary: '10% of the event batches of the last hour were not acknowledged durable within a second'
+              description: *acknowledgement
+          - exp_labels:
+              severity: warning
+              job: ingest-gateway
+            exp_annotations:
+              summary: '10% of the event batches of the last six hours were not acknowledged durable within a second'
+              description: *acknowledgement
+      - eval_time: 30m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ingest-gateway
+            exp_annotations:
+              summary: '6.667% of the event batches of the last six hours were not acknowledged durable within a second'
+              description: *acknowledgement
+      - eval_time: 55m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+
+  - name: one event batch in a hundred acknowledged late warns and does not page
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0+99x60'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="accepted"}'
+        values: '0+100x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: ingest-gateway
+            exp_annotations:
+              summary: '1% of the event batches of the last six hours were not acknowledged durable within a second'
+              description: *acknowledgement
+
+  - name: one event batch in two hundred acknowledged late spends the budget slower than a warning is for
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0+199x60'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="accepted"}'
+        values: '0+200x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+
+  - name: a backbone that takes no batch pages, though nothing was acknowledged to be timed
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0x30'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="unavailable"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ingest-gateway
+            exp_annotations:
+              summary: '100% of the event batches of the last hour were not acknowledged durable within a second'
+              description: *acknowledgement
+
+  - name: one slow minute after an hour on time is seen by the short window alone and alerts nothing
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0+100x60 6090+100x30'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="accepted"}'
+        values: '0+100x91'
+    alert_rule_test:
+      - eval_time: 63m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+
+  - name: an hour of one event batch in a hundred late after six hours on time is seen by the half hour alone and warns of nothing
+    interval: 1m
+    input_series:
+      - series: 'seagull_ingest_publish_duration_seconds_bucket{job="ingest-gateway",instance="gateway-1:9100",le="1.0"}'
+        values: '0+100x360 36099+99x59'
+      - series: 'seagull_ingest_batches_total{job="ingest-gateway",instance="gateway-1:9100",outcome="accepted"}'
+        values: '0+100x420'
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: SeagullIngestAcknowledgementLate
+        exp_alerts: []
+
+  - name: half the events decided late pages for the engine and not for the writer reading the same topic, and both alerts end once it is over
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw",le="30.0"}'
+        values: '0+50x20 1100+100x39'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="event-writer",instance="writer-1:9100",topic="security.events.raw",le="30.0"}'
+        values: '0x60'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+    promql_expr_test:
+      - expr: round(job:seagull_analysis_events_late:ratio_rate5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="analysis-engine"}'
+            value: 0.5
+      - expr: round(job:seagull_analysis_events_late:ratio_rate30m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="analysis-engine"}'
+            value: 0.5
+      - expr: round(job:seagull_analysis_events_late:ratio_rate1h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="analysis-engine"}'
+            value: 0.5
+      - expr: round(job:seagull_analysis_events_late:ratio_rate6h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="analysis-engine"}'
+            value: 0.5
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SeagullDetectionLate
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SeagullDetectionLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: analysis-engine
+            exp_annotations:
+              summary: '50% of the events of the last hour took longer than 30 seconds to be decided'
+              description: &detection >-
+                The objective is 99% of the events the gateways publish decided by
+                the analysis engine, what it decided durable on
+                security.detections, within 30 seconds over 28 days, and this pace
+                spends its budget in under two days (critical) or five (warning).
+                Its seagull_backbone_consumer_lag_seconds says whether the engine
+                is behind, seagull_detection_batches_total by outcome whether the
+                backbone refuses what it decided, and seagull_detection_seconds
+                whether a route is slow.
+      - eval_time: 20m
+        alertname: SeagullDetectionLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: analysis-engine
+            exp_annotations:
+              summary: '50% of the events of the last hour took longer than 30 seconds to be decided'
+              description: *detection
+          - exp_labels:
+              severity: warning
+              job: analysis-engine
+            exp_annotations:
+              summary: '50% of the events of the last six hours took longer than 30 seconds to be decided'
+              description: *detection
+      - eval_time: 30m
+        alertname: SeagullDetectionLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: analysis-engine
+            exp_annotations:
+              summary: '33.33% of the events of the last six hours took longer than 30 seconds to be decided'
+              description: *detection
+      - eval_time: 55m
+        alertname: SeagullDetectionLate
+        exp_alerts: []
+
+  - name: a tenth of the events decided late warns for the engine and does not page
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw",le="30.0"}'
+        values: '0+90x60'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SeagullDetectionLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: analysis-engine
+            exp_annotations:
+              summary: '10% of the events of the last six hours took longer than 30 seconds to be decided'
+              description: *detection
+
+  - name: half the detections alerted late pages for the alert writer and not for the detection writer, and both alerts end once it is over
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="alert-writer",instance="alerts-1:9100",topic="security.detections",le="30.0"}'
+        values: '0+50x20 1100+100x39'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="alert-writer",instance="alerts-1:9100",topic="security.detections"}'
+        values: '0+100x60'
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="detection-writer",instance="detections-1:9100",topic="security.detections",le="30.0"}'
+        values: '0x60'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="detection-writer",instance="detections-1:9100",topic="security.detections"}'
+        values: '0+100x60'
+    promql_expr_test:
+      - expr: round(job:seagull_alertstore_detections_late:ratio_rate5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="alert-writer"}'
+            value: 0.5
+      - expr: round(job:seagull_alertstore_detections_late:ratio_rate30m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="alert-writer"}'
+            value: 0.5
+      - expr: round(job:seagull_alertstore_detections_late:ratio_rate1h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="alert-writer"}'
+            value: 0.5
+      - expr: round(job:seagull_alertstore_detections_late:ratio_rate6h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="alert-writer"}'
+            value: 0.5
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SeagullAlertLate
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SeagullAlertLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: alert-writer
+            exp_annotations:
+              summary: '50% of the detections of the last hour took longer than 30 seconds to reach the alert store'
+              description: &alerting >-
+                The objective is 99% of the detections the engine publishes taken
+                by the alert writer, what they raised durable in PostgreSQL, within
+                30 seconds over 28 days, and this pace spends its budget in under
+                two days (critical) or five (warning). Its
+                seagull_backbone_consumer_lag_seconds says whether the writer is
+                behind, seagull_alertstore_batches_total by outcome and the
+                alert-store readiness whether PostgreSQL refuses what it writes,
+                and seagull_alertstore_write_duration_seconds whether it is slow.
+      - eval_time: 20m
+        alertname: SeagullAlertLate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: alert-writer
+            exp_annotations:
+              summary: '50% of the detections of the last hour took longer than 30 seconds to reach the alert store'
+              description: *alerting
+          - exp_labels:
+              severity: warning
+              job: alert-writer
+            exp_annotations:
+              summary: '50% of the detections of the last six hours took longer than 30 seconds to reach the alert store'
+              description: *alerting
+      - eval_time: 30m
+        alertname: SeagullAlertLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alert-writer
+            exp_annotations:
+              summary: '33.33% of the detections of the last six hours took longer than 30 seconds to reach the alert store'
+              description: *alerting
+      - eval_time: 55m
+        alertname: SeagullAlertLate
+        exp_alerts: []
+
+  - name: a tenth of the detections alerted late warns for the alert writer and does not page
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_record_delay_seconds_bucket{job="alert-writer",instance="alerts-1:9100",topic="security.detections",le="30.0"}'
+        values: '0+90x60'
+      - series: 'seagull_backbone_record_delay_seconds_count{job="alert-writer",instance="alerts-1:9100",topic="security.detections"}'
+        values: '0+100x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SeagullAlertLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alert-writer
+            exp_annotations:
+              summary: '10% of the detections of the last six hours took longer than 30 seconds to reach the alert store'
+              description: *alerting
+
+  - name: a writer quarantining one record in twenty pages by its topic, readers quarantining nothing say nothing, and both alerts end once it is over
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_records_quarantined_total{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '0+5x20 100x40'
+      - series: 'seagull_backbone_records_fetched_total{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+      - series: 'seagull_backbone_records_quarantined_total{job="status-projector",instance="status-1:9100",topic="security.agents.status"}'
+        values: '0x60'
+      - series: 'seagull_backbone_records_fetched_total{job="status-projector",instance="status-1:9100",topic="security.agents.status"}'
+        values: '0+100x60'
+      - series: 'seagull_backbone_records_fetched_total{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+    promql_expr_test:
+      - expr: round(job_topic:seagull_backbone_records_quarantined:ratio_rate5m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="event-writer",topic="security.events.raw"}'
+            value: 0.05
+          - labels: '{job="status-projector",topic="security.agents.status"}'
+            value: 0
+      - expr: round(job_topic:seagull_backbone_records_quarantined:ratio_rate30m, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="event-writer",topic="security.events.raw"}'
+            value: 0.05
+          - labels: '{job="status-projector",topic="security.agents.status"}'
+            value: 0
+      - expr: round(job_topic:seagull_backbone_records_quarantined:ratio_rate1h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="event-writer",topic="security.events.raw"}'
+            value: 0.05
+          - labels: '{job="status-projector",topic="security.agents.status"}'
+            value: 0
+      - expr: round(job_topic:seagull_backbone_records_quarantined:ratio_rate6h, 0.001)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{job="event-writer",topic="security.events.raw"}'
+            value: 0.05
+          - labels: '{job="status-projector",topic="security.agents.status"}'
+            value: 0
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'event-writer quarantined 5% of what it read from security.events.raw in the last hour'
+              description: &quarantine >-
+                The objective is 99.9% of the records a reader reads processed,
+                not quarantined, over 28 days, and this pace spends its budget in
+                under two days (critical) or five (warning). A quarantined record
+                waits on the topic's quarantine, not where the platform looks for
+                it: the reader's refusals by reason say why, and its log names each
+                record it quarantined.
+      - eval_time: 20m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'event-writer quarantined 5% of what it read from security.events.raw in the last hour'
+              description: *quarantine
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'event-writer quarantined 5% of what it read from security.events.raw in the last six hours'
+              description: *quarantine
+      - eval_time: 30m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'event-writer quarantined 3.333% of what it read from security.events.raw in the last six hours'
+              description: *quarantine
+      - eval_time: 55m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts: []
+
+  - name: a writer quarantining one record in a hundred warns and does not page
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_records_quarantined_total{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '0+1x60'
+      - series: 'seagull_backbone_records_fetched_total{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '0+100x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SeagullRecordsQuarantined
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'event-writer quarantined 1% of what it read from security.events.raw in the last six hours'
+              description: *quarantine
+
+  - name: a reader stuck on a batch warns past five minutes and pages past thirty, across a partition moving
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_consumer_lag_seconds{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw",partition="0"}'
+        values: '0+60x20 stale'
+      - series: 'seagull_backbone_consumer_lag_seconds{job="analysis-engine",instance="engine-2:9100",topic="security.events.raw",partition="0"}'
+        values: '_x21 1260+60x39'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SeagullBackboneReaderBehind
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: SeagullBackboneReaderBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: analysis-engine
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'analysis-engine is 22m 0s behind on security.events.raw'
+              description: &behind >-
+                The oldest record the reader holds and has not committed has been
+                older than five minutes (warning) or thirty (critical) for a
+                quarter of an hour, so what the topic carries reaches the stores,
+                the detections or the alerts that much later. A reader that cannot
+                make a batch durable retries it: its batches by outcome and its
+                readiness say which dependency refuses it. The first reading of a
+                large feed is a burst the advisory readers work off.
+      - eval_time: 47m
+        alertname: SeagullBackboneReaderBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: analysis-engine
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'analysis-engine is 47m 0s behind on security.events.raw'
+              description: *behind
+          - exp_labels:
+              severity: critical
+              job: analysis-engine
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'analysis-engine is 47m 0s behind on security.events.raw'
+              description: *behind
+
+  - name: a reader ten minutes behind that catches up inside a quarter of an hour alerts nothing
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_consumer_lag_seconds{job="event-writer",instance="writer-1:9100",topic="security.events.raw",partition="3"}'
+        values: '0 600x10 0x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SeagullBackboneReaderBehind
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: SeagullBackboneReaderBehind
+        exp_alerts: []
+
+  - name: a feed held whole once and never again goes stale, a feed held every hour does not, and one never held whole is said to be
+    interval: 5m
+    input_series:
+      - series: 'seagull_advisoryfeed_synced_timestamp_seconds{job="advisory-importer",instance="importer-1:9100",feed="Debian"}'
+        values: '0x300'
+      - series: 'seagull_advisoryfeed_checked_timestamp_seconds{job="advisory-importer",instance="importer-1:9100",feed="Debian"}'
+        values: '0+300x300'
+      - series: 'seagull_advisoryfeed_synced_timestamp_seconds{job="advisory-importer",instance="importer-1:9100",feed="Ubuntu"}'
+        values: '0+300x300'
+      - series: 'seagull_advisoryfeed_checked_timestamp_seconds{job="advisory-importer",instance="importer-1:9100",feed="Ubuntu"}'
+        values: '0+300x300'
+      - series: 'seagull_advisoryfeed_checked_timestamp_seconds{job="advisory-importer",instance="importer-1:9100",feed="Alpine"}'
+        values: '0+300x300'
+    alert_rule_test:
+      - eval_time: 5h50m
+        alertname: SeagullAdvisoryFeedNeverSynced
+        exp_alerts: []
+      - eval_time: 6h10m
+        alertname: SeagullAdvisoryFeedStale
+        exp_alerts: []
+      - eval_time: 6h10m
+        alertname: SeagullAdvisoryFeedNeverSynced
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Alpine
+            exp_annotations:
+              summary: 'The platform has never held all of Alpine'
+              description: &unsynced >-
+                The importer has asked the feed for six hours (warning) or a day
+                (critical) without once reading everything it lists, so what only
+                that feed knows is not matched against the inventory. The
+                advisory_feed_followed log line says how each attempt ended and
+                why.
+      - eval_time: 6h20m
+        alertname: SeagullAdvisoryFeedStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Debian
+            exp_annotations:
+              summary: 'The platform last held all of Debian 6h 20m 0s ago'
+              description: &stale >-
+                The importer has not read everything the feed lists for more than
+                six hours (warning) or a day (critical), so what the feed published
+                since is not matched against the inventory, and the matcher closes
+                nothing on a copy older than SEAGULL_VULNERABILITY_MATCHER_FRESHNESS,
+                48 hours unless the estate says otherwise. The advisory_feed_followed
+                log line says how each attempt ended and why.
+      - eval_time: 23h50m
+        alertname: SeagullAdvisoryFeedStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Debian
+            exp_annotations:
+              summary: 'The platform last held all of Debian 23h 50m 0s ago'
+              description: *stale
+      - eval_time: 23h50m
+        alertname: SeagullAdvisoryFeedNeverSynced
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Alpine
+            exp_annotations:
+              summary: 'The platform has never held all of Alpine'
+              description: *unsynced
+      - eval_time: 24h20m
+        alertname: SeagullAdvisoryFeedStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Debian
+            exp_annotations:
+              summary: 'The platform last held all of Debian 1d 0h 20m 0s ago'
+              description: *stale
+          - exp_labels:
+              severity: critical
+              job: advisory-importer
+              feed: Debian
+            exp_annotations:
+              summary: 'The platform last held all of Debian 1d 0h 20m 0s ago'
+              description: *stale
+      - eval_time: 24h20m
+        alertname: SeagullAdvisoryFeedNeverSynced
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: advisory-importer
+              feed: Alpine
+            exp_annotations:
+              summary: 'The platform has never held all of Alpine'
+              description: *unsynced
+          - exp_labels:
+              severity: critical
+              job: advisory-importer
+              feed: Alpine
+            exp_annotations:
+              summary: 'The platform has never held all of Alpine'
+              description: *unsynced

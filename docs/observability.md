@@ -673,3 +673,49 @@ Applies the telemetry store's schema and makes the store's users
 ### control-migrator
 
 Applies the control plane's PostgreSQL schema.
+
+## Objectives
+
+What the platform holds itself to over 28 days, read from the signals above by
+the rules in `deploy/prometheus/objectives.yml`, each of which fires in a test
+there.
+
+An objective that is a share alerts on how fast it spends its budget, the part
+of what it measures allowed to miss: `critical` once the last hour and the last
+five minutes both spend it more than 14.4 times as fast as 28 days allow, which
+empties it in under two days, and `warning` once the last six hours and the last
+thirty minutes both spend it more than six times as fast, which empties it in
+under five. The short window ends the alert soon after what caused it ends. An
+objective that is a bound alerts once its gauge has stayed past it for a quarter
+of an hour, the roster's for a minute.
+
+| Objective | Held to | Read from | Alert |
+| --- | --- | --- | --- |
+| Ingest acknowledgement | 99.9% of the event batches a gateway tries to make durable are acknowledged within 1 s | `seagull_ingest_publish_duration_seconds` within 1 s, of the batches `seagull_ingest_batches_total` counts `accepted` or `unavailable` | `SeagullIngestAcknowledgementLate` |
+| Event to detection | 99% of events are decided, and what was decided is durable on `security.detections`, within 30 s of the gateway publishing them | `seagull_backbone_record_delay_seconds` of `analysis-engine` on `security.events.raw` | `SeagullDetectionLate` |
+| Detection to alert | 99% of detections are taken by the alert writer, what they raised durable in PostgreSQL, within 30 s of the engine publishing them | `seagull_backbone_record_delay_seconds` of `alert-writer` on `security.detections` | `SeagullAlertLate` |
+| Quarantine | 99.9% of the records a reader reads are processed, not quarantined | `seagull_backbone_records_quarantined_total` of `seagull_backbone_records_fetched_total`, by reader and topic | `SeagullRecordsQuarantined` |
+| Reader lag | No reader holds a record it has not committed for longer than 5 min (`warning`) or 30 min (`critical`) | `seagull_backbone_consumer_lag_seconds`, by reader and topic, so a partition moving between replicas is one alert | `SeagullBackboneReaderBehind` |
+| Roster | No gateway goes longer than its bound without confirming its roster | `seagull_ingest_roster_confirmed_age_seconds` past `seagull_ingest_roster_stale_after_seconds`, for a minute | `SeagullAgentRosterStale` |
+| Feed freshness | The platform's copy of every feed is younger than 6 h (`warning`) and 24 h (`critical`); the matcher refuses to close anything on one older than 48 h | `seagull_advisoryfeed_synced_timestamp_seconds`; a feed never held whole has no age, and is reported once it has been asked for 6 h or 24 h | `SeagullAdvisoryFeedStale`, `SeagullAdvisoryFeedNeverSynced` |
+
+A batch the backbone did not take counts against the acknowledgement: its agent
+was answered `503` and sends it again, so it is acknowledged late, and a backbone
+that takes nothing would otherwise leave the objective nothing to time and
+nothing to say.
+
+The rules hold three things a deployment keeps to, and an estate that changes
+one edits the rules with it:
+
+- each service is scraped under a `job` named after it, as its section above is;
+- each topic carries the name [the topology](configuration.md#the-backbone-topology)
+  gives it by default;
+- a threshold on a histogram is one of its bucket bounds, written as Prometheus 3
+  stores it: `le="1.0"`, since `le="1"` selects nothing, and a histogram knows
+  nothing between two bounds.
+
+`tests/architecture` refuses a rule that reads a signal this document does not
+declare, a label the signal does not carry, a service or a topic that does not
+exist, or a bound the histogram does not have; a rate recorded under the name
+of one window that reads another; and an alert no test sees fire or this
+document does not name.

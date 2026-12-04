@@ -1,0 +1,322 @@
+groups:
+  - name: seagull-ingest-acknowledgement
+    rules:
+      - record: job:seagull_ingest_batches_late:ratio_rate5m
+        expr: >-
+          1 - sum by (job) (rate(seagull_ingest_publish_duration_seconds_bucket{le="1.0"}[5m]))
+          / sum by (job) (rate(seagull_ingest_batches_total{outcome=~"accepted|unavailable"}[5m]))
+      - record: job:seagull_ingest_batches_late:ratio_rate30m
+        expr: >-
+          1 - sum by (job) (rate(seagull_ingest_publish_duration_seconds_bucket{le="1.0"}[30m]))
+          / sum by (job) (rate(seagull_ingest_batches_total{outcome=~"accepted|unavailable"}[30m]))
+      - record: job:seagull_ingest_batches_late:ratio_rate1h
+        expr: >-
+          1 - sum by (job) (rate(seagull_ingest_publish_duration_seconds_bucket{le="1.0"}[1h]))
+          / sum by (job) (rate(seagull_ingest_batches_total{outcome=~"accepted|unavailable"}[1h]))
+      - record: job:seagull_ingest_batches_late:ratio_rate6h
+        expr: >-
+          1 - sum by (job) (rate(seagull_ingest_publish_duration_seconds_bucket{le="1.0"}[6h]))
+          / sum by (job) (rate(seagull_ingest_batches_total{outcome=~"accepted|unavailable"}[6h]))
+
+      - alert: SeagullIngestAcknowledgementLate
+        expr: >-
+          job:seagull_ingest_batches_late:ratio_rate1h > 14.4 * 0.001
+          and job:seagull_ingest_batches_late:ratio_rate5m > 14.4 * 0.001
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the event batches of the last hour were not acknowledged durable within a second'
+          description: >-
+            The objective is 99.9% of the event batches the gateways try to
+            make durable acknowledged within a second over 28 days, and this
+            pace spends its budget in under two days (critical) or five
+            (warning). A batch the backbone did not take was answered 503
+            backbone_unavailable and logged as batch_not_durable; how long the
+            others took is in seagull_ingest_publish_duration_seconds. Agents
+            keep what was not acknowledged and send it again: it is late, not
+            lost.
+
+      - alert: SeagullIngestAcknowledgementLate
+        expr: >-
+          job:seagull_ingest_batches_late:ratio_rate6h > 6 * 0.001
+          and job:seagull_ingest_batches_late:ratio_rate30m > 6 * 0.001
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the event batches of the last six hours were not acknowledged durable within a second'
+          description: >-
+            The objective is 99.9% of the event batches the gateways try to
+            make durable acknowledged within a second over 28 days, and this
+            pace spends its budget in under two days (critical) or five
+            (warning). A batch the backbone did not take was answered 503
+            backbone_unavailable and logged as batch_not_durable; how long the
+            others took is in seagull_ingest_publish_duration_seconds. Agents
+            keep what was not acknowledged and send it again: it is late, not
+            lost.
+
+  - name: seagull-event-detection
+    rules:
+      - record: job:seagull_analysis_events_late:ratio_rate5m
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",topic="security.events.raw",le="30.0"}[5m]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="analysis-engine",topic="security.events.raw"}[5m]))
+      - record: job:seagull_analysis_events_late:ratio_rate30m
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",topic="security.events.raw",le="30.0"}[30m]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="analysis-engine",topic="security.events.raw"}[30m]))
+      - record: job:seagull_analysis_events_late:ratio_rate1h
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",topic="security.events.raw",le="30.0"}[1h]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="analysis-engine",topic="security.events.raw"}[1h]))
+      - record: job:seagull_analysis_events_late:ratio_rate6h
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="analysis-engine",topic="security.events.raw",le="30.0"}[6h]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="analysis-engine",topic="security.events.raw"}[6h]))
+
+      - alert: SeagullDetectionLate
+        expr: >-
+          job:seagull_analysis_events_late:ratio_rate1h > 14.4 * 0.01
+          and job:seagull_analysis_events_late:ratio_rate5m > 14.4 * 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the events of the last hour took longer than 30 seconds to be decided'
+          description: >-
+            The objective is 99% of the events the gateways publish decided by
+            the analysis engine, what it decided durable on
+            security.detections, within 30 seconds over 28 days, and this pace
+            spends its budget in under two days (critical) or five (warning).
+            Its seagull_backbone_consumer_lag_seconds says whether the engine
+            is behind, seagull_detection_batches_total by outcome whether the
+            backbone refuses what it decided, and seagull_detection_seconds
+            whether a route is slow.
+
+      - alert: SeagullDetectionLate
+        expr: >-
+          job:seagull_analysis_events_late:ratio_rate6h > 6 * 0.01
+          and job:seagull_analysis_events_late:ratio_rate30m > 6 * 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the events of the last six hours took longer than 30 seconds to be decided'
+          description: >-
+            The objective is 99% of the events the gateways publish decided by
+            the analysis engine, what it decided durable on
+            security.detections, within 30 seconds over 28 days, and this pace
+            spends its budget in under two days (critical) or five (warning).
+            Its seagull_backbone_consumer_lag_seconds says whether the engine
+            is behind, seagull_detection_batches_total by outcome whether the
+            backbone refuses what it decided, and seagull_detection_seconds
+            whether a route is slow.
+
+  - name: seagull-detection-alert
+    rules:
+      - record: job:seagull_alertstore_detections_late:ratio_rate5m
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="alert-writer",topic="security.detections",le="30.0"}[5m]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="alert-writer",topic="security.detections"}[5m]))
+      - record: job:seagull_alertstore_detections_late:ratio_rate30m
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="alert-writer",topic="security.detections",le="30.0"}[30m]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="alert-writer",topic="security.detections"}[30m]))
+      - record: job:seagull_alertstore_detections_late:ratio_rate1h
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="alert-writer",topic="security.detections",le="30.0"}[1h]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="alert-writer",topic="security.detections"}[1h]))
+      - record: job:seagull_alertstore_detections_late:ratio_rate6h
+        expr: >-
+          1 - sum by (job) (rate(seagull_backbone_record_delay_seconds_bucket{job="alert-writer",topic="security.detections",le="30.0"}[6h]))
+          / sum by (job) (rate(seagull_backbone_record_delay_seconds_count{job="alert-writer",topic="security.detections"}[6h]))
+
+      - alert: SeagullAlertLate
+        expr: >-
+          job:seagull_alertstore_detections_late:ratio_rate1h > 14.4 * 0.01
+          and job:seagull_alertstore_detections_late:ratio_rate5m > 14.4 * 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the detections of the last hour took longer than 30 seconds to reach the alert store'
+          description: >-
+            The objective is 99% of the detections the engine publishes taken
+            by the alert writer, what they raised durable in PostgreSQL, within
+            30 seconds over 28 days, and this pace spends its budget in under
+            two days (critical) or five (warning). Its
+            seagull_backbone_consumer_lag_seconds says whether the writer is
+            behind, seagull_alertstore_batches_total by outcome and the
+            alert-store readiness whether PostgreSQL refuses what it writes,
+            and seagull_alertstore_write_duration_seconds whether it is slow.
+
+      - alert: SeagullAlertLate
+        expr: >-
+          job:seagull_alertstore_detections_late:ratio_rate6h > 6 * 0.01
+          and job:seagull_alertstore_detections_late:ratio_rate30m > 6 * 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of the detections of the last six hours took longer than 30 seconds to reach the alert store'
+          description: >-
+            The objective is 99% of the detections the engine publishes taken
+            by the alert writer, what they raised durable in PostgreSQL, within
+            30 seconds over 28 days, and this pace spends its budget in under
+            two days (critical) or five (warning). Its
+            seagull_backbone_consumer_lag_seconds says whether the writer is
+            behind, seagull_alertstore_batches_total by outcome and the
+            alert-store readiness whether PostgreSQL refuses what it writes,
+            and seagull_alertstore_write_duration_seconds whether it is slow.
+
+  - name: seagull-quarantine
+    rules:
+      - record: job_topic:seagull_backbone_records_quarantined:ratio_rate5m
+        expr: >-
+          sum by (job, topic) (rate(seagull_backbone_records_quarantined_total[5m]))
+          / sum by (job, topic) (rate(seagull_backbone_records_fetched_total[5m]))
+      - record: job_topic:seagull_backbone_records_quarantined:ratio_rate30m
+        expr: >-
+          sum by (job, topic) (rate(seagull_backbone_records_quarantined_total[30m]))
+          / sum by (job, topic) (rate(seagull_backbone_records_fetched_total[30m]))
+      - record: job_topic:seagull_backbone_records_quarantined:ratio_rate1h
+        expr: >-
+          sum by (job, topic) (rate(seagull_backbone_records_quarantined_total[1h]))
+          / sum by (job, topic) (rate(seagull_backbone_records_fetched_total[1h]))
+      - record: job_topic:seagull_backbone_records_quarantined:ratio_rate6h
+        expr: >-
+          sum by (job, topic) (rate(seagull_backbone_records_quarantined_total[6h]))
+          / sum by (job, topic) (rate(seagull_backbone_records_fetched_total[6h]))
+
+      - alert: SeagullRecordsQuarantined
+        expr: >-
+          job_topic:seagull_backbone_records_quarantined:ratio_rate1h > 14.4 * 0.001
+          and job_topic:seagull_backbone_records_quarantined:ratio_rate5m > 14.4 * 0.001
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.job }} quarantined {{ $value | humanizePercentage }} of what it read from {{ $labels.topic }} in the last hour'
+          description: >-
+            The objective is 99.9% of the records a reader reads processed,
+            not quarantined, over 28 days, and this pace spends its budget in
+            under two days (critical) or five (warning). A quarantined record
+            waits on the topic's quarantine, not where the platform looks for
+            it: the reader's refusals by reason say why, and its log names each
+            record it quarantined.
+
+      - alert: SeagullRecordsQuarantined
+        expr: >-
+          job_topic:seagull_backbone_records_quarantined:ratio_rate6h > 6 * 0.001
+          and job_topic:seagull_backbone_records_quarantined:ratio_rate30m > 6 * 0.001
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} quarantined {{ $value | humanizePercentage }} of what it read from {{ $labels.topic }} in the last six hours'
+          description: >-
+            The objective is 99.9% of the records a reader reads processed,
+            not quarantined, over 28 days, and this pace spends its budget in
+            under two days (critical) or five (warning). A quarantined record
+            waits on the topic's quarantine, not where the platform looks for
+            it: the reader's refusals by reason say why, and its log names each
+            record it quarantined.
+
+  - name: seagull-backbone-readers
+    rules:
+      - alert: SeagullBackboneReaderBehind
+        expr: max by (job, topic) (seagull_backbone_consumer_lag_seconds) > 300
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} is {{ $value | humanizeDuration }} behind on {{ $labels.topic }}'
+          description: >-
+            The oldest record the reader holds and has not committed has been
+            older than five minutes (warning) or thirty (critical) for a
+            quarter of an hour, so what the topic carries reaches the stores,
+            the detections or the alerts that much later. A reader that cannot
+            make a batch durable retries it: its batches by outcome and its
+            readiness say which dependency refuses it. The first reading of a
+            large feed is a burst the advisory readers work off.
+
+      - alert: SeagullBackboneReaderBehind
+        expr: max by (job, topic) (seagull_backbone_consumer_lag_seconds) > 1800
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.job }} is {{ $value | humanizeDuration }} behind on {{ $labels.topic }}'
+          description: >-
+            The oldest record the reader holds and has not committed has been
+            older than five minutes (warning) or thirty (critical) for a
+            quarter of an hour, so what the topic carries reaches the stores,
+            the detections or the alerts that much later. A reader that cannot
+            make a batch durable retries it: its batches by outcome and its
+            readiness say which dependency refuses it. The first reading of a
+            large feed is a burst the advisory readers work off.
+
+  - name: seagull-advisory-feeds
+    rules:
+      - alert: SeagullAdvisoryFeedStale
+        expr: time() - max by (job, feed) (seagull_advisoryfeed_synced_timestamp_seconds) > 6 * 3600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The platform last held all of {{ $labels.feed }} {{ $value | humanizeDuration }} ago'
+          description: >-
+            The importer has not read everything the feed lists for more than
+            six hours (warning) or a day (critical), so what the feed published
+            since is not matched against the inventory, and the matcher closes
+            nothing on a copy older than SEAGULL_VULNERABILITY_MATCHER_FRESHNESS,
+            48 hours unless the estate says otherwise. The advisory_feed_followed
+            log line says how each attempt ended and why.
+
+      - alert: SeagullAdvisoryFeedStale
+        expr: time() - max by (job, feed) (seagull_advisoryfeed_synced_timestamp_seconds) > 24 * 3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The platform last held all of {{ $labels.feed }} {{ $value | humanizeDuration }} ago'
+          description: >-
+            The importer has not read everything the feed lists for more than
+            six hours (warning) or a day (critical), so what the feed published
+            since is not matched against the inventory, and the matcher closes
+            nothing on a copy older than SEAGULL_VULNERABILITY_MATCHER_FRESHNESS,
+            48 hours unless the estate says otherwise. The advisory_feed_followed
+            log line says how each attempt ended and why.
+
+      - alert: SeagullAdvisoryFeedNeverSynced
+        expr: >-
+          max by (job, feed) (seagull_advisoryfeed_checked_timestamp_seconds)
+          unless max by (job, feed) (seagull_advisoryfeed_synced_timestamp_seconds)
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The platform has never held all of {{ $labels.feed }}'
+          description: >-
+            The importer has asked the feed for six hours (warning) or a day
+            (critical) without once reading everything it lists, so what only
+            that feed knows is not matched against the inventory. The
+            advisory_feed_followed log line says how each attempt ended and
+            why.
+
+      - alert: SeagullAdvisoryFeedNeverSynced
+        expr: >-
+          max by (job, feed) (seagull_advisoryfeed_checked_timestamp_seconds)
+          unless max by (job, feed) (seagull_advisoryfeed_synced_timestamp_seconds)
+        for: 24h
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The platform has never held all of {{ $labels.feed }}'
+          description: >-
+            The importer has asked the feed for six hours (warning) or a day
+            (critical) without once reading everything it lists, so what only
+            that feed knows is not matched against the inventory. The
+            advisory_feed_followed log line says how each attempt ended and
+            why.

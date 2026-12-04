@@ -54,9 +54,10 @@ var (
 )
 
 type instrument struct {
-	name   string
-	kind   string
-	labels []string
+	name    string
+	kind    string
+	labels  []string
+	buckets []float64
 }
 
 func (i instrument) String() string {
@@ -357,6 +358,7 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 		return instrument{}, "options are not written where it is declared"
 	}
 	parts := map[string]string{}
+	var buckets []float64
 	for _, element := range options.Elts {
 		field, ok := element.(*ast.KeyValueExpr)
 		if !ok {
@@ -375,7 +377,16 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 			parts[key.Name] = value
 		case "ConstLabels":
 			return instrument{}, "constant labels are not held to the contract"
+		case "Buckets":
+			bounds, written := bucketBounds(field.Value)
+			if !written {
+				return instrument{}, "buckets are not numbers written where it is declared"
+			}
+			buckets = bounds
 		}
+	}
+	if kind == "histogram" && len(buckets) == 0 {
+		return instrument{}, "buckets are not written where it is declared"
 	}
 	var name []string
 	for _, part := range []string{parts["Namespace"], parts["Subsystem"], parts["Name"]} {
@@ -386,7 +397,7 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 	if parts["Name"] == "" {
 		return instrument{}, "name is empty"
 	}
-	declared := instrument{name: strings.Join(name, "_"), kind: kind}
+	declared := instrument{name: strings.Join(name, "_"), kind: kind, buckets: buckets}
 	if !vector {
 		return declared, ""
 	}
@@ -405,6 +416,26 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 		declared.labels = append(declared.labels, label)
 	}
 	return declared, ""
+}
+
+func bucketBounds(expression ast.Expr) ([]float64, bool) {
+	listed, ok := expression.(*ast.CompositeLit)
+	if !ok || len(listed.Elts) == 0 {
+		return nil, false
+	}
+	bounds := make([]float64, 0, len(listed.Elts))
+	for _, element := range listed.Elts {
+		literal, ok := element.(*ast.BasicLit)
+		if !ok || (literal.Kind != token.INT && literal.Kind != token.FLOAT) {
+			return nil, false
+		}
+		bound, err := strconv.ParseFloat(literal.Value, 64)
+		if err != nil {
+			return nil, false
+		}
+		bounds = append(bounds, bound)
+	}
+	return bounds, true
 }
 
 func (s *instrumentedSource) text(expression ast.Expr, path string, imports map[string]string) (string, bool) {

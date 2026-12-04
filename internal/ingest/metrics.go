@@ -50,7 +50,7 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Subsystem: "ingest",
 			Name:      "publish_duration_seconds",
 			Help:      "Time spent making a batch durable in the backbone.",
-			Buckets:   []float64{0.005, 0.025, 0.1, 0.5, 2, 10},
+			Buckets:   []float64{0.005, 0.025, 0.1, 0.5, 1, 2, 10},
 		}),
 		lag: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: metrics.Namespace,

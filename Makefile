@@ -8,6 +8,8 @@ STORE_PRINCIPALS ?= .local/store-principals
 HOSTS ?= localhost,127.0.0.1
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_TEST := docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml
+ALERT_RULES := $(sort $(filter-out %.test.yml,$(notdir $(wildcard deploy/prometheus/*.yml))))
+ALERT_TESTS := $(sort $(notdir $(wildcard deploy/prometheus/*.test.yml)))
 STORE_COMPONENTS := event-writer detection-writer inventory-projector status-projector assessment-projector agent-finding-writer advisory-writer finding-writer vulnerability-matcher audit-writer query-api control-api
 COMPONENTS := ingest-gateway control-api query-api analysis-engine event-writer detection-writer alert-writer inventory-projector status-projector fleet-judge agent-finding-writer assessment-projector advisory-importer advisory-writer finding-writer vulnerability-matcher audit-writer store-migrator backbone-migrator control-migrator
 VERSION ?= dev
@@ -109,8 +111,8 @@ test-load:
 	  $(GO) test -tags load -count=1 -timeout 20m -v ./tests/load/...
 
 test-alerts:
-	$(COMPOSE_TEST) run --rm --no-deps promtool check rules detection-state.yml agent-roster.yml
-	$(COMPOSE_TEST) run --rm --no-deps promtool test rules detection-state.test.yml agent-roster.test.yml
+	$(COMPOSE_TEST) run --rm --no-deps promtool check rules $(ALERT_RULES)
+	$(COMPOSE_TEST) run --rm --no-deps promtool test rules $(ALERT_TESTS)
 
 record-agent-answers:
 	SEAGULL_RECORD_AGENT_ANSWERS=$(CURDIR)/tests/e2e/testdata/agent/protocol-1 \

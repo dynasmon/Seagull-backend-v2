@@ -5,10 +5,11 @@ DIST ?= dist
 PKI ?= .local/pki
 AUDIT_SIGNING ?= .local/audit-signing
 STORE_PRINCIPALS ?= .local/store-principals
+OBSERVABILITY ?= .local/observability
 HOSTS ?= localhost,127.0.0.1
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_TEST := docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml
-ALERT_RULES := $(sort $(filter-out %.test.yml,$(notdir $(wildcard deploy/prometheus/*.yml))))
+ALERT_RULES := $(sort $(filter-out %.test.yml prometheus.yml,$(notdir $(wildcard deploy/prometheus/*.yml))))
 ALERT_TESTS := $(sort $(notdir $(wildcard deploy/prometheus/*.test.yml)))
 STORE_COMPONENTS := event-writer detection-writer inventory-projector status-projector assessment-projector agent-finding-writer advisory-writer finding-writer vulnerability-matcher audit-writer query-api control-api
 COMPONENTS := ingest-gateway control-api query-api analysis-engine event-writer detection-writer alert-writer inventory-projector status-projector fleet-judge agent-finding-writer assessment-projector advisory-importer advisory-writer finding-writer vulnerability-matcher audit-writer store-migrator backbone-migrator control-migrator
@@ -25,9 +26,9 @@ TEST_SECURED_BROKERS ?= 127.0.0.1:19093
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-alerts record-agent-answers record-starting-rules bench build images scan-images \
+        test-load test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
-        upgrade-backbone down logs clean verify
+        observability upgrade-backbone down logs clean verify
 
 help:
 	@echo "fmt                 format the module"
@@ -39,9 +40,10 @@ help:
 	@echo "test-race           run the same suites under the race detector"
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
-	@echo "test-alerts         evaluate the operational alert rules against recorded series"
+	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
+	@echo "record-dashboards   draw every service's dashboard from docs/observability.md into deploy/grafana/dashboards/services"
 	@echo "bench               run the hot-path benchmarks"
 	@echo "build               build every component into $(DIST)"
 	@echo "images              build the container image of every component"
@@ -52,6 +54,7 @@ help:
 	@echo "dev-audit-key       generate the development key audit-writer seals the trail with into $(AUDIT_SIGNING), once"
 	@echo "dev-store-principals generate one store password per component into $(STORE_PRINCIPALS), once"
 	@echo "up                  start the local stack"
+	@echo "observability       start Prometheus and Grafana beside it, with an admin password generated into $(OBSERVABILITY) once"
 	@echo "upgrade-backbone    stop the local stack and walk its backbone volume up every Redpanda release it missed"
 	@echo "down                stop the local stack and drop its volumes"
 	@echo "vulncheck           refuse a known vulnerability in any package this module links"
@@ -111,6 +114,7 @@ test-load:
 	  $(GO) test -tags load -count=1 -timeout 20m -v ./tests/load/...
 
 test-alerts:
+	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml
 	$(COMPOSE_TEST) run --rm --no-deps promtool check rules $(ALERT_RULES)
 	$(COMPOSE_TEST) run --rm --no-deps promtool test rules $(ALERT_TESTS)
 
@@ -121,6 +125,10 @@ record-agent-answers:
 record-starting-rules:
 	SEAGULL_RECORD_STARTING_RULES=$(CURDIR)/cmd/control-api/testdata/starting \
 	  $(GO) test -count=1 -run '^TestTheShippedRulesArePublishableOverEveryTreeShippedBefore$$' ./cmd/control-api/
+
+record-dashboards:
+	SEAGULL_RECORD_DASHBOARDS=$(CURDIR)/deploy/grafana/dashboards/services \
+	  $(GO) test -count=1 -run '^TestTheServiceDashboardsAreTheOnesTheContractDraws$$' ./tests/architecture/
 
 bench:
 	$(GO) test -run '^$$' -bench . -benchmem ./internal/...
@@ -154,8 +162,8 @@ scan-images:
 
 scan-infrastructure:
 	@mkdir -p $(DIST)/images $(DIST)/grype
-	@for image in $$($(COMPOSE_TEST) --profile alerts --profile scan config --images | grep '@sha256:'; \
-	  sed -n 's/^FROM \([^ ]*@sha256:[0-9a-f]*\).*/\1/p' deploy/Dockerfile); do \
+	@for image in $$( ($(COMPOSE_TEST) --profile alerts --profile observability --profile scan config --images | grep '@sha256:'; \
+	  sed -n 's/^FROM \([^ ]*@sha256:[0-9a-f]*\).*/\1/p' deploy/Dockerfile) | sort -u); do \
 	  echo "scanning $$image"; \
 	  $(SCANNER) registry:$$image --only-fixed || exit 1; \
 	done
@@ -206,12 +214,19 @@ up: dev-pki dev-audit-key dev-store-principals
 	@mkdir -p .local/signing
 	SEAGULL_REVISION=$(REVISION) SEAGULL_RUNTIME_USER="$$(id -u):$$(id -g)" $(COMPOSE) up -d --build
 
+observability:
+	@mkdir -p $(OBSERVABILITY) && chmod 700 $(OBSERVABILITY)
+	@[ -s $(OBSERVABILITY)/grafana-admin ] || \
+	  (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $(OBSERVABILITY)/grafana-admin)
+	SEAGULL_RUNTIME_USER="$$(id -u):$$(id -g)" $(COMPOSE) --profile observability up -d prometheus grafana
+	@echo "grafana admin       the password is in $(OBSERVABILITY)/grafana-admin"
+
 upgrade-backbone:
 	$(COMPOSE) stop
 	deploy/upgrade-backbone.sh
 
 down:
-	$(COMPOSE) down --volumes --remove-orphans
+	$(COMPOSE) --profile observability down --volumes --remove-orphans
 
 logs:
 	$(COMPOSE) logs -f

@@ -1,0 +1,92 @@
+rule_files:
+  - processes.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a process that stops answering pages after five minutes, and one that answers between restarts does not
+    interval: 1m
+    input_series:
+      - series: 'up{job="event-writer",instance="event-writer:9100"}'
+        values: '1 1 0x10'
+      - series: 'up{job="finding-writer",instance="finding-writer:9100"}'
+        values: '0 1 0 1 0 1 0 1 0 1 0 1 0'
+      - series: 'up{job="ingest-gateway",instance="ingest-gateway:9100"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: SeagullProcessDown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SeagullProcessDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: event-writer
+              instance: event-writer:9100
+            exp_annotations:
+              summary: 'event-writer has not answered a scrape for five minutes'
+              description: >-
+                The process is stopped, starting over, or unreachable on the
+                operations network, and what it does waits until it is back: what a
+                reader had not committed is read again by whoever holds its
+                partitions next, and agents keep what a gateway did not
+                acknowledge. Its last log lines say why it stopped.
+
+  - name: a process started three times in a quarter of an hour warns until the restarts leave the window, and one restart does not
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="alert-writer",instance="alert-writer:9100"}'
+        values: '100x3 400x3 700x3 1000x24'
+      - series: 'process_start_time_seconds{job="event-writer",instance="event-writer:9100"}'
+        values: '100x5 900x30'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: SeagullProcessRestarting
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SeagullProcessRestarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: alert-writer
+              instance: alert-writer:9100
+            exp_annotations:
+              summary: 'alert-writer started 3 times in the last quarter of an hour'
+              description: >-
+                The process keeps stopping and is started again, so it serves only
+                between restarts and gives up what it held at each one: a reader
+                hands its partitions back, and what it had not committed is read
+                again. Its log lines before each start say why it stopped.
+      - eval_time: 20m
+        alertname: SeagullProcessRestarting
+        exp_alerts: []
+
+  - name: a process refused every minute pages after five, and a single refusal does not
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_denials_total{job="event-writer",instance="event-writer:9100",reason="authorization"}'
+        values: '0x2 10+12x20'
+      - series: 'seagull_backbone_denials_total{job="alert-writer",instance="alert-writer:9100",reason="authentication"}'
+        values: '0x2 1x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: SeagullBackboneAccessDenied
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SeagullBackboneAccessDenied
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: event-writer
+              reason: authorization
+            exp_annotations:
+              summary: 'event-writer has been refused by the backbone for five minutes (authorization)'
+              description: >-
+                The backbone keeps refusing who the process is (authentication) or
+                what its grant does not hold (authorization), so the process reads,
+                writes and commits nothing the refusal covers, and backbone-access
+                fails its readiness naming the newest refusal. A reader refused its
+                group or its topic fetches nothing, so its lag need not grow and
+                nothing else alerts. A single refusal, as when a grant is applied
+                again, does not page.

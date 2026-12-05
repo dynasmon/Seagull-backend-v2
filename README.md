@@ -9,11 +9,11 @@
 <!-- progress:start -->
 ## Backlog progress
 
-**39% to go** · 61% built · updated on 2026-12-02
+**38% to go** · 62% built · updated on 2026-12-03
 
-<img src="docs/assets/backlog-progress.svg" width="400" alt="Backlog progress: a 10 by 10 grid with 61 filled squares for completed work and 39 outlined squares for remaining work. Each square represents 1 percentage point.">
+<img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 250 green squares for completed work and 150 grey squares for remaining work. Each square represents a quarter of a percentage point.">
 
-**Each square = 1 percentage point** · Filled = built · Outlined = to go
+**Each square = ¼ percentage point** · Green = built · Grey = to go
 
 Progress counts the backend backlog's cards, a partial card as half. The cards left are the larger ones; this is card completion, not an estimate of remaining effort.
 
@@ -22,7 +22,7 @@ Progress counts the backend backlog's cards, a partial card as half. The cards l
 - **Foundation** — Test harness and backtesting *(partial)*
 - **Correctness** — Judge a Store Rebuild by What It Promises a Writer
 - **Fleet visibility** — Detect Fleet Integrity Anomalies: Silence, Duplicate Identity and Tampering *(partial)*
-- **Production** — Observability Contract per Process *(partial)* · Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Bootstrap Enrollment With Single-Use Tokens · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
+- **Production** — Observability Contract per Process *(partial)* · Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
 - **Linux SIEM** — Decide How a New Event Class Enters the Platform · Process Execution Events · Privilege and Account Management Events · File Integrity Events · Network Connection and DNS Events · Rule Language: Address Ranges, Distinct Counts and Reference Lists · Correlate Across Agents by Repartitioning on the Group Key · Backtest a Ruleset Against Recorded Telemetry · Detection Content Library and ATT&CK Coverage · Hunt Analytics and Investigative Indexes · Alert Tuning as a Published, Audited Document
 - **SOC and operator identity** — Federated Operator Identity and the Browser-Facing API · Service Accounts and API Tokens for Integrations · Case Management · Notifications and Outbound Integrations · Saved and Scheduled Searches
 - **Fleet management** — Signed Agent Policy Service *(partial)* · Agent Release Distribution and Staged Rollout *(partial)*
@@ -114,9 +114,14 @@ make dev-pki        # development authorities and certificates, in .local/pki
 make dev-audit-key  # the key audit-writer seals the audit trail with, in .local/audit-signing
 make dev-store-principals # one store password per component, in .local/store-principals
 make up             # build and start the backbone, the stores and every process
+make observability  # Prometheus and Grafana beside them, on 127.0.0.1:9090 and 127.0.0.1:3000
 make verify         # lint, module graph, tests, race detector
 make down           # stop everything and drop its state
 ```
+
+Grafana opens on the objectives, and every service has a dashboard drawn from
+[`docs/observability.md`](docs/observability.md); `admin` signs in with the password
+in `.local/observability/grafana-admin`.
 
 Try it against the running stack:
 
@@ -164,7 +169,7 @@ make test              # unit, architecture and end-to-end suites
 make test-race         # the same under the race detector
 make test-integration  # against a live Redpanda and ClickHouse, including crash, replay and rebalance
 make test-load         # ingest load scenarios
-make test-alerts       # the operational alert rules
+make test-alerts       # the scrape configuration and the operational alert rules
 make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages
 make gosec             # static security rules

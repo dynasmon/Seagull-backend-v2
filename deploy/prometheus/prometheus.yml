@@ -1,0 +1,66 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+# Named one by one: a pattern would also load the .test.yml files beside them,
+# which are not rules.
+rule_files:
+  - agent-roster.yml
+  - detection-state.yml
+  - objectives.yml
+  - processes.yml
+
+# A target named by its service is down to the scraper while the service is,
+# which a discovered one would not be: discovery forgets a stopped container.
+scrape_configs:
+  - job_name: ingest-gateway
+    static_configs:
+      - targets: [ingest-gateway:9100]
+  - job_name: control-api
+    static_configs:
+      - targets: [control-api:9100]
+  - job_name: query-api
+    static_configs:
+      - targets: [query-api:9100]
+  - job_name: analysis-engine
+    static_configs:
+      - targets: [analysis-engine:9100]
+  - job_name: event-writer
+    static_configs:
+      - targets: [event-writer:9100]
+  - job_name: detection-writer
+    static_configs:
+      - targets: [detection-writer:9100]
+  - job_name: alert-writer
+    static_configs:
+      - targets: [alert-writer:9100]
+  - job_name: inventory-projector
+    static_configs:
+      - targets: [inventory-projector:9100]
+  - job_name: status-projector
+    static_configs:
+      - targets: [status-projector:9100]
+  - job_name: assessment-projector
+    static_configs:
+      - targets: [assessment-projector:9100]
+  - job_name: fleet-judge
+    static_configs:
+      - targets: [fleet-judge:9100]
+  - job_name: agent-finding-writer
+    static_configs:
+      - targets: [agent-finding-writer:9100]
+  - job_name: audit-writer
+    static_configs:
+      - targets: [audit-writer:9100]
+  - job_name: advisory-importer
+    static_configs:
+      - targets: [advisory-importer:9100]
+  - job_name: advisory-writer
+    static_configs:
+      - targets: [advisory-writer:9100]
+  - job_name: vulnerability-matcher
+    static_configs:
+      - targets: [vulnerability-matcher:9100]
+  - job_name: finding-writer
+    static_configs:
+      - targets: [finding-writer:9100]

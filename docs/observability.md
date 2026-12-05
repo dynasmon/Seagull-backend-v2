@@ -78,8 +78,10 @@ refused whatever this table says: that belongs in the record and in the log line
 
 The skeleton every long-running process is built on
 ([ADR 4](decisions/0004-one-process-skeleton.md)). A process that is down is
-`up == 0` to the scraper; one that restarts in a loop shows a
-`process_start_time_seconds` that keeps moving.
+`up == 0` to the scraper, and `SeagullProcessDown` fires once it has been for
+five minutes; one that restarts in a loop shows a `process_start_time_seconds`
+that keeps moving, and `SeagullProcessRestarting` fires once it has moved three
+times in a quarter of an hour.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |
@@ -96,6 +98,8 @@ Every process that reaches the backbone, as itself and held to its grant
 ([ADR 60](decisions/0060-a-component-reaches-the-backbone-as-itself-and-is-held-to-its-grant.md)).
 While the backbone refuses it, `backbone-access` fails its readiness and the
 denials say whether the backbone refused who the process is or what it asked for.
+Refusals that go on for five minutes fire `SeagullBackboneAccessDenied`: a
+reader refused its group or its topic fetches nothing, so nothing else says so.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |

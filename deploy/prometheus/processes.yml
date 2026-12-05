@@ -1,0 +1,46 @@
+groups:
+  - name: seagull-processes
+    rules:
+      - alert: SeagullProcessDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.job }} has not answered a scrape for five minutes'
+          description: >-
+            The process is stopped, starting over, or unreachable on the
+            operations network, and what it does waits until it is back: what a
+            reader had not committed is read again by whoever holds its
+            partitions next, and agents keep what a gateway did not
+            acknowledge. Its last log lines say why it stopped.
+
+      - alert: SeagullProcessRestarting
+        expr: changes(process_start_time_seconds[15m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} started {{ $value }} times in the last quarter of an hour'
+          description: >-
+            The process keeps stopping and is started again, so it serves only
+            between restarts and gives up what it held at each one: a reader
+            hands its partitions back, and what it had not committed is read
+            again. Its log lines before each start say why it stopped.
+
+  - name: seagull-backbone-access
+    rules:
+      - alert: SeagullBackboneAccessDenied
+        expr: sum by (job, reason) (rate(seagull_backbone_denials_total[2m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.job }} has been refused by the backbone for five minutes ({{ $labels.reason }})'
+          description: >-
+            The backbone keeps refusing who the process is (authentication) or
+            what its grant does not hold (authorization), so the process reads,
+            writes and commits nothing the refusal covers, and backbone-access
+            fails its readiness naming the newest refusal. A reader refused its
+            group or its topic fetches nothing, so its lag need not grow and
+            nothing else alerts. A single refusal, as when a grant is applied
+            again, does not page.

@@ -67,6 +67,12 @@ networks:
   # A way out for the advisory importer alone, which reads its feeds from the
   # internet; the backbone it publishes to stays internal.
   feeds: {}
+  # Where every service answers on its operational listener, joined by the
+  # scraper and by no store and no broker: reading what a service measures is no
+  # way into the telemetry it carries.
+  operations:
+    internal: true
+  observability: {}
 
 services:
   redpanda:
@@ -212,7 +218,7 @@ services:
     depends_on:
       backbone-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_DETECTION_RULES: /etc/seagull/rules
@@ -241,7 +247,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_EVENT_STORE_ADDRESS: clickhouse:9000
@@ -268,7 +274,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_DETECTION_STORE_ADDRESS: clickhouse:9000
@@ -298,7 +304,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_INVENTORY_STORE_ADDRESS: clickhouse:9000
@@ -330,7 +336,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_VULNERABILITY_MATCHER_STORE_ADDRESS: clickhouse:9000
@@ -360,7 +366,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_FINDING_STORE_ADDRESS: clickhouse:9000
@@ -390,7 +396,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_STATUS_STORE_ADDRESS: clickhouse:9000
@@ -418,7 +424,7 @@ services:
     depends_on:
       backbone-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
@@ -442,7 +448,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_AGENT_FINDING_STORE_ADDRESS: clickhouse:9000
@@ -472,7 +478,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_AUDIT_STORE_ADDRESS: clickhouse:9000
@@ -506,7 +512,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_ASSESSMENT_STORE_ADDRESS: clickhouse:9000
@@ -534,7 +540,7 @@ services:
     depends_on:
       backbone-migrator:
         condition: service_completed_successfully
-    networks: [backbone, feeds]
+    networks: [backbone, feeds, operations]
     environment:
       <<: *backbone
       SEAGULL_ADVISORY_FEEDS: ${SEAGULL_ADVISORY_FEEDS:-Debian}
@@ -561,7 +567,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: *backbone
       SEAGULL_ADVISORY_STORE_ADDRESS: clickhouse:9000
@@ -591,7 +597,7 @@ services:
         condition: service_completed_successfully
       control-migrator:
         condition: service_completed_successfully
-    networks: [backbone]
+    networks: [backbone, operations]
     environment:
       <<: [*backbone, *alertstore]
       SEAGULL_ALERT_SEVERITY_FLOOR: ${SEAGULL_ALERT_SEVERITY_FLOOR:-medium}
@@ -614,7 +620,7 @@ services:
     depends_on:
       backbone-migrator:
         condition: service_completed_successfully
-    networks: [backbone, agents]
+    networks: [backbone, agents, operations]
     ports:
       - "${SEAGULL_GATEWAY_PUBLISH:-127.0.0.1:8443}:8443"
     environment:
@@ -648,7 +654,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone, agents]
+    networks: [backbone, agents, operations]
     ports:
       - "${SEAGULL_CONTROL_API_PUBLISH:-127.0.0.1:8445}:8445"
       - "${SEAGULL_CONTROL_API_RENEWAL_PUBLISH:-127.0.0.1:8446}:8446"
@@ -711,7 +717,7 @@ services:
         condition: service_completed_successfully
       store-migrator:
         condition: service_completed_successfully
-    networks: [backbone, agents]
+    networks: [backbone, agents, operations]
     ports:
       - "${SEAGULL_QUERY_API_PUBLISH:-127.0.0.1:8444}:8444"
     environment:
@@ -736,7 +742,55 @@ services:
     restart: unless-stopped
     <<: *hardening
 
+  # Scrapes on operations and answers Grafana on observability. Its image runs
+  # as nobody, who owns the storage a fresh volume is made with.
+  prometheus:
+    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    profiles: [observability]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    networks: [operations, observability]
+    ports:
+      - "${SEAGULL_PROMETHEUS_PUBLISH:-127.0.0.1:9090}:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    restart: unless-stopped
+    <<: *hardening
+    user: "65534:65534"
+
+  # Everything it shows is provisioned from the repository, so it keeps nothing
+  # between starts. Grafana reads the admin password from the file itself: $$
+  # keeps Compose from expanding what Grafana expands.
+  grafana:
+    image: grafana/grafana:13.3.2-distroless@sha256:d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7
+    profiles: [observability]
+    networks: [observability]
+    ports:
+      - "${SEAGULL_GRAFANA_PUBLISH:-127.0.0.1:3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: $$__file{/run/grafana/admin-password}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/objectives.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_LOG_MODE: console
+    volumes:
+      - ../.local/observability/grafana-admin:/run/grafana/admin-password:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    tmpfs:
+      - /var/lib/grafana:mode=1777
+      - /tmp:mode=1777
+    restart: unless-stopped
+    <<: *hardening
+
 volumes:
   redpanda: {}
   clickhouse: {}
   postgres: {}
+  prometheus: {}

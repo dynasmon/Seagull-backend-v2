@@ -39,7 +39,7 @@ help:
 	@echo "test-race           run the same suites under the race detector"
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
-	@echo "test-alerts         evaluate the operational alert rules against recorded series"
+	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
 	@echo "bench               run the hot-path benchmarks"
@@ -111,6 +111,7 @@ test-load:
 	  $(GO) test -tags load -count=1 -timeout 20m -v ./tests/load/...
 
 test-alerts:
+	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml
 	$(COMPOSE_TEST) run --rm --no-deps promtool check rules $(ALERT_RULES)
 	$(COMPOSE_TEST) run --rm --no-deps promtool test rules $(ALERT_TESTS)
 

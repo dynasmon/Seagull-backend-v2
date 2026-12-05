@@ -723,3 +723,30 @@ declare, a label the signal does not carry, a service or a topic that does not
 exist, or a bound the histogram does not have; a rate recorded under the name
 of one window that reads another; and an alert no test sees fire or this
 document does not name.
+
+## Scraping and dashboards
+
+`deploy/prometheus/prometheus.yml` scrapes every service under a `job` named
+after it, at its operational listener, and loads every rule file beside it. The
+scraper adds `up` to each target, and Prometheus records the alerts in force as
+`ALERTS`; the rules and the dashboards read both beside the signals above.
+
+Grafana reads that Prometheus and is provisioned from `deploy/grafana` with two
+kinds of dashboard. `Objectives`, written by hand, shows how fast each objective
+spends its budget, the processes up, the alerts firing and what flows through
+the pipeline. Every service has a dashboard of its own, drawn from this document
+by `make record-dashboards`: what its section says, then a panel for every
+signal it carries, under the set the signal belongs to. `tests/architecture`
+refuses a dashboard that reads what a rule could not, and a service's dashboard
+that is not what this document draws.
+
+In the development stack both run under the `observability` profile, which
+`make up` leaves out: `make observability` starts them beside the stack, with
+Prometheus on `127.0.0.1:9090` and Grafana on `127.0.0.1:3000`
+(`SEAGULL_PROMETHEUS_PUBLISH` and `SEAGULL_GRAFANA_PUBLISH` move them), where
+`admin` signs in with the password `make observability` writes into
+`.local/observability/grafana-admin`. Prometheus scrapes on `operations`, the one
+network it shares with the services, which no store and no broker joins, and
+keeps 30 days so an objective can be read over its 28; Grafana reaches
+Prometheus alone and keeps nothing between starts, everything it shows being
+provisioned from the repository.

@@ -114,9 +114,14 @@ make dev-pki        # development authorities and certificates, in .local/pki
 make dev-audit-key  # the key audit-writer seals the audit trail with, in .local/audit-signing
 make dev-store-principals # one store password per component, in .local/store-principals
 make up             # build and start the backbone, the stores and every process
+make observability  # Prometheus and Grafana beside them, on 127.0.0.1:9090 and 127.0.0.1:3000
 make verify         # lint, module graph, tests, race detector
 make down           # stop everything and drop its state
 ```
+
+Grafana opens on the objectives, and every service has a dashboard drawn from
+[`docs/observability.md`](docs/observability.md); `admin` signs in with the password
+in `.local/observability/grafana-admin`.
 
 Try it against the running stack:
 
@@ -164,7 +169,7 @@ make test              # unit, architecture and end-to-end suites
 make test-race         # the same under the race detector
 make test-integration  # against a live Redpanda and ClickHouse, including crash, replay and rebalance
 make test-load         # ingest load scenarios
-make test-alerts       # the operational alert rules
+make test-alerts       # the scrape configuration and the operational alert rules
 make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages
 make gosec             # static security rules

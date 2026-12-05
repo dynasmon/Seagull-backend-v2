@@ -28,7 +28,14 @@ var (
 	recordedRate   = regexp.MustCompile(`_rate([0-9]+[smhdwy])$`)
 	promqlRange    = regexp.MustCompile(`\[([^\]:]+)(?::[^\]]*)?\]`)
 	alertSeverity  = []string{"warning", "critical"}
+
+	prometheusSeries = map[string]instrument{
+		"up":     {name: "up", kind: "scraped"},
+		"ALERTS": {name: "ALERTS", kind: "scraped", labels: []string{"alertname", "alertstate", "severity"}},
+	}
 )
+
+const prometheusConfig = "prometheus.yml"
 
 type alertRules struct {
 	Groups []struct {
@@ -63,6 +70,7 @@ func readAlertRules(t *testing.T) (map[string]alertRules, map[string]alertTests)
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
+		case name == prometheusConfig:
 		case strings.HasSuffix(name, ".test.yml"):
 			var parsed alertTests
 			if err := yaml.Unmarshal(read(t, "deploy", "prometheus", name), &parsed); err != nil {
@@ -167,6 +175,9 @@ func (d signalDocument) everySignal() map[string]instrument {
 }
 
 func resolveSignal(everything map[string]instrument, name string) (instrument, string, bool) {
+	if series, ok := prometheusSeries[name]; ok {
+		return series, "", true
+	}
 	for _, collector := range []string{"go_", "process_"} {
 		if declared, ok := everything[collector+"*"]; ok && strings.HasPrefix(name, collector) {
 			return declared, "", true
@@ -185,65 +196,87 @@ func resolveSignal(everything map[string]instrument, name string) (instrument, s
 	return instrument{}, "", false
 }
 
-func TestEveryAlertRuleReadsWhatTheSignalContractDeclares(t *testing.T) {
-	document := readSignalDocument(t)
-	everything := document.everySignal()
-	buckets := readInstrumentedSource(t).bucketsByName(t)
-	topics := defaultTopics(t)
-	rules, _ := readAlertRules(t)
+type queryContract struct {
+	document   signalDocument
+	everything map[string]instrument
+	buckets    map[string][]float64
+	topics     []string
+	recorded   map[string]bool
+}
 
-	recorded := map[string]bool{}
+func readQueryContract(t *testing.T) queryContract {
+	t.Helper()
+	document := readSignalDocument(t)
+	contract := queryContract{
+		document:   document,
+		everything: document.everySignal(),
+		buckets:    readInstrumentedSource(t).bucketsByName(t),
+		topics:     defaultTopics(t),
+		recorded:   map[string]bool{},
+	}
+	rules, _ := readAlertRules(t)
 	for _, file := range rules {
 		for _, group := range file.Groups {
 			for _, rule := range group.Rules {
 				if rule.Record != "" {
-					recorded[rule.Record] = true
+					contract.recorded[rule.Record] = true
 				}
 			}
 		}
 	}
+	return contract
+}
+
+func (c queryContract) check(t *testing.T, where, expression string) {
+	t.Helper()
+	for _, selector := range seriesRead(expression) {
+		if strings.Contains(selector.name, ":") {
+			if !c.recorded[selector.name] {
+				t.Errorf("%s reads %s, which no rule records", where, selector.name)
+			}
+			continue
+		}
+		declared, suffix, known := resolveSignal(c.everything, selector.name)
+		if !known {
+			t.Errorf("%s reads %s, which docs/%s declares for no process", where, selector.name, signalContract)
+			continue
+		}
+		for _, matcher := range selector.matchers {
+			label, operator, value := matcher[0], matcher[1], matcher[2]
+			switch {
+			case label == "job" && operator == "=":
+				_, isService := c.document.services[value]
+				exported := declared.kind == "scraped" || slices.ContainsFunc(c.document.declaredFor(t, value), func(carried instrument) bool { return carried.name == declared.name })
+				if !isService || !exported {
+					t.Errorf("%s reads %s of the job %q, and docs/%s declares no service by that name exporting it", where, selector.name, value, signalContract)
+				}
+			case label == "job" || label == "instance":
+			case label == "le" && suffix == "_bucket":
+				bound, err := strconv.ParseFloat(value, 64)
+				switch {
+				case operator != "=" || err != nil:
+					t.Errorf("%s selects %s by le%s%q, and a threshold is one bucket bound", where, selector.name, operator, value)
+				case !math.IsInf(bound, 1) && !slices.Contains(c.buckets[declared.name], bound):
+					t.Errorf("%s selects %s at le=%q, and %s has no bucket there (it has %v)", where, selector.name, value, declared.name, c.buckets[declared.name])
+				case value != storedBound(bound):
+					t.Errorf("%s selects %s at le=%q, and Prometheus stores that bound as le=%q", where, selector.name, value, storedBound(bound))
+				}
+			case !slices.Contains(declared.labels, label):
+				t.Errorf("%s selects %s by %s, a label it does not carry", where, selector.name, label)
+			case label == "topic" && operator == "=" && !slices.Contains(c.topics, value):
+				t.Errorf("%s selects %s on the topic %q, which the backbone topology does not name by default", where, selector.name, value)
+			}
+		}
+	}
+}
+
+func TestEveryAlertRuleReadsWhatTheSignalContractDeclares(t *testing.T) {
+	contract := readQueryContract(t)
+	rules, _ := readAlertRules(t)
 	for file, parsed := range rules {
 		for _, group := range parsed.Groups {
 			for _, rule := range group.Rules {
-				where := fmt.Sprintf("deploy/prometheus/%s: %s%s", file, rule.Record, rule.Alert)
-				for _, selector := range seriesRead(rule.Expr) {
-					if strings.Contains(selector.name, ":") {
-						if !recorded[selector.name] {
-							t.Errorf("%s reads %s, which no rule records", where, selector.name)
-						}
-						continue
-					}
-					declared, suffix, known := resolveSignal(everything, selector.name)
-					if !known {
-						t.Errorf("%s reads %s, which docs/%s declares for no process", where, selector.name, signalContract)
-						continue
-					}
-					for _, matcher := range selector.matchers {
-						label, operator, value := matcher[0], matcher[1], matcher[2]
-						switch {
-						case label == "job" && operator == "=":
-							_, isService := document.services[value]
-							if !isService || !slices.ContainsFunc(document.declaredFor(t, value), func(carried instrument) bool { return carried.name == declared.name }) {
-								t.Errorf("%s reads %s of the job %q, and docs/%s declares no service by that name exporting it", where, selector.name, value, signalContract)
-							}
-						case label == "job" || label == "instance":
-						case label == "le" && suffix == "_bucket":
-							bound, err := strconv.ParseFloat(value, 64)
-							switch {
-							case operator != "=" || err != nil:
-								t.Errorf("%s selects %s by le%s%q, and a threshold is one bucket bound", where, selector.name, operator, value)
-							case !math.IsInf(bound, 1) && !slices.Contains(buckets[declared.name], bound):
-								t.Errorf("%s selects %s at le=%q, and %s has no bucket there (it has %v)", where, selector.name, value, declared.name, buckets[declared.name])
-							case value != storedBound(bound):
-								t.Errorf("%s selects %s at le=%q, and Prometheus stores that bound as le=%q", where, selector.name, value, storedBound(bound))
-							}
-						case !slices.Contains(declared.labels, label):
-							t.Errorf("%s selects %s by %s, a label it does not carry", where, selector.name, label)
-						case label == "topic" && operator == "=" && !slices.Contains(topics, value):
-							t.Errorf("%s selects %s on the topic %q, which the backbone topology does not name by default", where, selector.name, value)
-						}
-					}
-				}
+				contract.check(t, fmt.Sprintf("deploy/prometheus/%s: %s%s", file, rule.Record, rule.Alert), rule.Expr)
 			}
 		}
 	}

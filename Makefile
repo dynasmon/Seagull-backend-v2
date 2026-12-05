@@ -26,7 +26,7 @@ TEST_SECURED_BROKERS ?= 127.0.0.1:19093
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-alerts record-agent-answers record-starting-rules bench build images scan-images \
+        test-load test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -43,6 +43,7 @@ help:
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
+	@echo "record-dashboards   draw every service's dashboard from docs/observability.md into deploy/grafana/dashboards/services"
 	@echo "bench               run the hot-path benchmarks"
 	@echo "build               build every component into $(DIST)"
 	@echo "images              build the container image of every component"
@@ -124,6 +125,10 @@ record-agent-answers:
 record-starting-rules:
 	SEAGULL_RECORD_STARTING_RULES=$(CURDIR)/cmd/control-api/testdata/starting \
 	  $(GO) test -count=1 -run '^TestTheShippedRulesArePublishableOverEveryTreeShippedBefore$$' ./cmd/control-api/
+
+record-dashboards:
+	SEAGULL_RECORD_DASHBOARDS=$(CURDIR)/deploy/grafana/dashboards/services \
+	  $(GO) test -count=1 -run '^TestTheServiceDashboardsAreTheOnesTheContractDraws$$' ./tests/architecture/
 
 bench:
 	$(GO) test -run '^$$' -bench . -benchmem ./internal/...

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="257" height="257" viewBox="0 0 257 257" role="img" aria-labelledby="title description">
-  <title id="title">Backend backlog: 62% built, 38% to go</title>
-  <desc id="description">A 20 by 20 grid. Each square represents a quarter of a percentage point. The first 250 squares are green; the remaining 150 are grey.</desc>
+  <title id="title">Backend backlog: 63% built, 37% to go</title>
+  <desc id="description">A 20 by 20 grid. Each square represents a quarter of a percentage point. The first 251 squares are green; the remaining 149 are grey.</desc>
   <style>
     @media (prefers-color-scheme: dark) {
       #built { fill: #39d353; }
@@ -258,9 +258,9 @@
     <rect x="91" y="156" width="10" height="10" rx="2"/>
     <rect x="104" y="156" width="10" height="10" rx="2"/>
     <rect x="117" y="156" width="10" height="10" rx="2"/>
+    <rect x="130" y="156" width="10" height="10" rx="2"/>
   </g>
   <g id="remaining" fill="#ebedf0">
-    <rect x="130" y="156" width="10" height="10" rx="2"/>
     <rect x="143" y="156" width="10" height="10" rx="2"/>
     <rect x="156" y="156" width="10" height="10" rx="2"/>
     <rect x="169" y="156" width="10" height="10" rx="2"/>

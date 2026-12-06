@@ -9,9 +9,9 @@
 <!-- progress:start -->
 ## Backlog progress
 
-**38% to go** · 62% built · updated on 2026-12-03
+**37% to go** · 63% built · updated on 2026-12-06
 
-<img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 250 green squares for completed work and 150 grey squares for remaining work. Each square represents a quarter of a percentage point.">
+<img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 251 green squares for completed work and 149 grey squares for remaining work. Each square represents a quarter of a percentage point.">
 
 **Each square = ¼ percentage point** · Green = built · Grey = to go
 
@@ -22,7 +22,7 @@ Progress counts the backend backlog's cards, a partial card as half. The cards l
 - **Foundation** — Test harness and backtesting *(partial)*
 - **Correctness** — Judge a Store Rebuild by What It Promises a Writer
 - **Fleet visibility** — Detect Fleet Integrity Anomalies: Silence, Duplicate Identity and Tampering *(partial)*
-- **Production** — Observability Contract per Process *(partial)* · Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
+- **Production** — Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
 - **Linux SIEM** — Decide How a New Event Class Enters the Platform · Process Execution Events · Privilege and Account Management Events · File Integrity Events · Network Connection and DNS Events · Rule Language: Address Ranges, Distinct Counts and Reference Lists · Correlate Across Agents by Repartitioning on the Group Key · Backtest a Ruleset Against Recorded Telemetry · Detection Content Library and ATT&CK Coverage · Hunt Analytics and Investigative Indexes · Alert Tuning as a Published, Audited Document
 - **SOC and operator identity** — Federated Operator Identity and the Browser-Facing API · Service Accounts and API Tokens for Integrations · Case Management · Notifications and Outbound Integrations · Saved and Scheduled Searches
 - **Fleet management** — Signed Agent Policy Service *(partial)* · Agent Release Distribution and Staged Rollout *(partial)*
@@ -60,6 +60,7 @@ not. The agent is released separately, and the messages the two exchange live in
 - **Inventory**: packages, services and accounts per asset. What is current is what the newest full scan named, and nothing is deleted. [ADR 27](docs/decisions/0027-inventory-is-a-record-kind-of-its-own.md), [43](docs/decisions/0043-a-record-keeps-apart-what-one-identity-would-fold.md)
 - **Vulnerabilities**: advisories from OSV for Debian, Ubuntu, Alpine, Rocky Linux and AlmaLinux, matched against installed packages into one finding per package and CVE. Risk acceptances are kept apart. [ADR 28](docs/decisions/0028-vulnerability-intelligence-is-read-from-its-source.md), [49](docs/decisions/0049-a-finding-is-decided-by-one-reader-from-the-stores-their-owners-filled.md), [52](docs/decisions/0052-a-disposition-is-kept-beside-the-findings-it-covers.md)
 - **Replay and failure**: a consumer commits only after its work is durable, a poison record goes to quarantine, and a replay gives the same rows and detections. [ADR 12](docs/decisions/0012-storage-is-owned-per-workload.md), [23](docs/decisions/0023-state-is-owned-by-the-partition-and-rebuilt-by-reading-it-back.md), [34](docs/decisions/0034-a-stored-event-is-named-by-the-agent-that-sent-it.md), [39](docs/decisions/0039-a-detection-is-named-by-the-agent-and-identifier-of-every-event-that-decided-it.md)
+- **Operational signals**: what every process exports, reports ready on and logs is a contract the build holds the source to, with no agent, event or tenant in a label; seven objectives over 28 days alert on how fast they spend their budget, and Grafana draws a dashboard for every service from the contract. [ADR 64](docs/decisions/0064-every-process-owes-the-signals-and-the-log-lines-its-contract-declares.md)
 
 ## Architecture
 
@@ -186,6 +187,7 @@ pinned by digest, actions by commit, and release tags are signed.
 
 - [Architecture decisions](docs/decisions): why the platform looks like this, one record per decision.
 - [Configuration reference](docs/configuration.md): every setting, the acknowledgement contract, the topics and the store.
+- [Operational signals](docs/observability.md): what every process exports, reports ready on and logs, and the objectives the platform is held to.
 - [Seagull-contracts](https://github.com/dynasmon/Seagull-contracts): the messages agents, the platform and the portal exchange.
 
 ## License

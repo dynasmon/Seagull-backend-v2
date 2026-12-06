@@ -1,5 +1,12 @@
 # 4. Every process starts from the same skeleton
 
+> Amended by [ADR 64](0064-every-process-owes-the-signals-and-the-log-lines-its-contract-declares.md):
+> what a process exports on its operational listener, the checks it reports
+> ready on and the lines it writes are a contract, `docs/observability.md`,
+> which the architecture test holds against the source both ways. An
+> instrument is declared with literal options by a function the executable
+> calls, never by a method and never as package state.
+
 ## Context
 
 A platform that will grow to seven or eight executables cannot have each one

@@ -58,6 +58,7 @@ type instrument struct {
 	kind    string
 	labels  []string
 	buckets []float64
+	says    string
 }
 
 func (i instrument) String() string {
@@ -496,13 +497,15 @@ type documentedService struct {
 	carries   []string
 	readiness []string
 	signals   []instrument
+	prose     []string
 }
 
 type signalDocument struct {
-	labels   map[string]string
-	sets     map[string][]instrument
-	services map[string]*documentedService
-	jobs     []string
+	labels    map[string]string
+	sets      map[string][]instrument
+	setTitles map[string]string
+	services  map[string]*documentedService
+	jobs      []string
 }
 
 func slug(heading string) string {
@@ -521,9 +524,10 @@ func slug(heading string) string {
 func readSignalDocument(t *testing.T) signalDocument {
 	t.Helper()
 	document := signalDocument{
-		labels:   map[string]string{},
-		sets:     map[string][]instrument{},
-		services: map[string]*documentedService{},
+		labels:    map[string]string{},
+		sets:      map[string][]instrument{},
+		setTitles: map[string]string{},
+		services:  map[string]*documentedService{},
 	}
 	section, heading := "", ""
 	for number, line := range strings.Split(string(read(t, "docs", signalContract)), "\n") {
@@ -535,6 +539,7 @@ func readSignalDocument(t *testing.T) signalDocument {
 			heading = found[1]
 			switch section {
 			case "Shared signals":
+				document.setTitles[slug(heading)] = heading
 				heading = slug(heading)
 				document.sets[heading] = nil
 			case "Services":
@@ -552,6 +557,9 @@ func readSignalDocument(t *testing.T) signalDocument {
 		}
 		if heading == "" || (section != "Shared signals" && section != "Services") {
 			continue
+		}
+		if service := document.services[heading]; section == "Services" && !strings.HasPrefix(line, "|") && !strings.HasPrefix(line, "Carries ") {
+			service.prose = append(service.prose, line)
 		}
 		if service := document.services[heading]; section == "Services" && strings.HasPrefix(line, "Carries ") {
 			for _, anchor := range contractCarries.FindAllStringSubmatch(line, -1) {
@@ -572,7 +580,7 @@ func readSignalDocument(t *testing.T) signalDocument {
 			}
 			continue
 		}
-		declared := instrument{name: found[1], kind: found[2]}
+		declared := instrument{name: found[1], kind: found[2], says: strings.TrimSpace(found[4])}
 		for _, label := range backticked.FindAllStringSubmatch(found[3], -1) {
 			declared.labels = append(declared.labels, label[1])
 		}

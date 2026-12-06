@@ -235,6 +235,36 @@ func TestRecordsReadBackToRebuildStateAreNotTimed(t *testing.T) {
 	}
 }
 
+// The quarantine objective divides what a reader quarantined, counted from zero
+// once its quarantine is made, by what it fetched. A fetch count born at its
+// first batch hides that batch from rate(), and a poison record among the first
+// would read as a share of almost nothing.
+func TestAReaderExportsWhatItFetchesAndHowLongItTookAtZeroForEveryTopicItReads(t *testing.T) {
+	registry := platformmetrics.New("test")
+	topics := []string{"security.events.raw", "security.detections"}
+	consumer, err := NewConsumer(ConsumerConfig{
+		Brokers:      []string{"127.0.0.1:1"},
+		Topics:       topics,
+		Group:        "test",
+		MaxRecords:   1,
+		FetchMaxWait: time.Second,
+		Metrics:      NewConsumerMetrics(registry),
+	})
+	if err != nil {
+		t.Fatalf("build the consumer: %v", err)
+	}
+	defer consumer.Close()
+
+	for _, topic := range topics {
+		if got := metricValue(t, registry, `seagull_backbone_records_fetched_total{topic="`+topic+`"}`); got != 0 {
+			t.Errorf("a reader that fetched nothing from %s counts %.0f records", topic, got)
+		}
+		if got := metricValue(t, registry, `seagull_backbone_record_delay_seconds_count{topic="`+topic+`"}`); got != 0 {
+			t.Errorf("a reader that committed nothing from %s timed %.0f records", topic, got)
+		}
+	}
+}
+
 type staticEndOffsets struct {
 	starts  kadm.ListedOffsets
 	offsets kadm.ListedOffsets

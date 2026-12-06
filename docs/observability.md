@@ -8,10 +8,12 @@ only while every check named below passes, and `draining` once the process is
 stopping; and `/metrics`, the signals named below, in the Prometheus exposition
 format.
 
-This document is the contract for the last two. `tests/architecture` reads from
-the source what every executable exports and which readiness checks it reports,
-and refuses this document when the two differ either way. A signal is added,
-renamed or relabelled here in the change that does it in the code.
+This document is the contract for the last two, and for the
+[log lines](#log-lines) every process writes. `tests/architecture` reads from
+the source what every executable exports, which readiness checks it reports and
+which events it logs, and refuses this document when the two differ either way.
+A signal or an event is added, renamed or given another label or field here in
+the change that does it in the code.
 
 ## Conventions
 
@@ -72,6 +74,50 @@ refused whatever this table says: that belongs in the record and in the log line
 | `topic` | the topics the backbone topology declares |
 | `version` | the release the binary was built as: one series per process |
 
+## Log lines
+
+Every process, a job as well, writes its log lines to standard output, one JSON
+object a line unless `SEAGULL_LOG_FORMAT` asks for `text`, and leaves out those
+below the level `SEAGULL_LOG_LEVEL` sets, `info` by default
+([the configuration](configuration.md#shared-by-every-process)). A process that
+cannot start, or stops on an error, writes that error alone to standard error,
+as `<process>: <error>`, and exits non-zero.
+
+A line's message is its event: a lower snake case name, written as it is where
+the line is, that says what happened. Its fields say what it happened to, and a
+field is named the same wherever it appears. Every set, service and job below
+ends with the events its process writes, the levels it writes each at and the
+fields each carries of its own. `tests/architecture` reads the same from the
+source, from the functions every executable calls and the methods of every type
+they name, and refuses this document when the two differ either way, and an
+event or a field it cannot read a name for.
+
+A line also carries the fields of the logger it is written through:
+
+| Field | Carried by | Says |
+| --- | --- | --- |
+| `time` | every line | When it was written, by the clock of the process. |
+| `level` | every line | `DEBUG`, `INFO`, `WARN` or `ERROR`. |
+| `msg` | every line | The event. |
+| `source` | every line, while the level is `debug` | The file and line that wrote it. |
+| `service` | every line | The process, as its section here is named. |
+| `version` | every line | The release the binary was built as. |
+| `request_id` | the lines of a request: served, rejected or failed, a handler's panic, the gateway's lines about the batch it carries, and the read plane's about a question it refused, could not answer or could not record | An identifier minted for the request, which the audit record of what the request changed or asked carries as its origin. |
+| `route` | the lines of a request | The route the request came in on. |
+| `agent_id` | the gateway's lines about a batch | The agent that sent it, as its certificate names it. |
+| `caller` | the read plane's lines about a question it refused, could not answer or could not record | Who asked, as their certificate names them. |
+
+A level says what a line asks of whoever reads it:
+
+- `debug`: what a process does at every request, written only while a
+  deployment asks for it.
+- `info`: what a process did, became or was told, which asks nothing.
+- `warn`: what a process refused, or found not as it should be, and went on
+  from: a record stepped over or quarantined, a check failing, a dependency it
+  asks again.
+- `error`: work a process could not do and does again, or answered with a
+  failure, and evidence that what the platform keeps was altered.
+
 ## Shared signals
 
 ### Every service
@@ -92,6 +138,21 @@ times in a quarter of an hour.
 | `go_*` | collector | — | The Go runtime: goroutines, heap, garbage collection, scheduler. |
 | `process_*` | collector | — | The process: CPU, resident memory, open and maximum descriptors, start time. |
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `service_configured` | info | `revision`, `modified`, `ops_address` | The process is built and about to run: the commit its binary was built from, whether the tree was modified, and the address its operational listener took. |
+| `component_started` | info | `component` | A component of the process began to run: a listener, a reader, a sweep. |
+| `listener_ready` | info | `listener`, `address`, `tls` | A listener took its address and serves, over TLS or not. |
+| `readiness_changed` | info, warn | `status`, `degraded.<check>` | `/readyz` was asked and answered otherwise than it last did: `info` once it answers `ok`, `warn` once it answers `degraded` or `draining`, with why each failing check failed under its name. |
+| `request_served` | debug | `method`, `status`, `elapsed` | A request answered below `400`, and how long it took. |
+| `request_rejected` | warn | `method`, `status`, `elapsed` | A request answered `4xx`. |
+| `request_failed` | error | `method`, `status`, `elapsed` | A request answered `5xx`. |
+| `handler_panic` | error | `panic`, `method` | A handler ended in a panic: the request was answered `500` unless something had been written already, and the process went on. |
+| `shutdown_started` | info | `trigger`, `grace` | The process began to stop, on a signal or because the component `trigger` names ended, and gives what is in flight `grace` to finish. |
+| `shutdown_completed` | info | `failures` | The process stopped; above zero, components ended in error or the grace ran out, and the process exits with an error. |
+
 ### Every backbone client
 
 Every process that reaches the backbone, as itself and held to its grant
@@ -105,6 +166,13 @@ reader refused its group or its topic fetches nothing, so nothing else says so.
 | --- | --- | --- | --- |
 | `seagull_backbone_denials_total` | counter | `reason` | Connections, requests and records the backbone refused this process, by whether it refused who the process is (`authentication`) or what it asked for (`authorization`). |
 | `seagull_backbone_acknowledging_replicas` | gauge | — | Fewest replicas that hold a record once the backbone acknowledges it, as declared and verified at startup. |
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `backbone_durability` | info, warn | `durability`, `replicas`, `min_in_sync_replicas`, `acknowledged_by` | What an acknowledgement of the backbone is worth on the weakest topic the process uses, as declared: `warn` when the topology is declared for development or fewer than two replicas hold a record once it is acknowledged. |
+| `backbone_topology_drift` | warn | `drift` | At startup, a topic the process uses differs from what the topology declares in a way it can still work with, one line for each difference; one it cannot work with stops the process. `backbone-migrator` applies the topology again. |
 
 ### Every backbone reader
 
@@ -151,6 +219,12 @@ by its fetch errors and its lag in records.
 | `seagull_backbone_state_rebuild_partitions_total` | counter | `topic` | Partitions read back from an earlier position so what a rule remembers could be rebuilt. |
 | `seagull_backbone_state_rebuild_records_total` | counter | `topic` | Records a rebuild put back in front of the reader. |
 | `seagull_backbone_state_rebuild_incomplete_total` | counter | `topic`, `partition` | Partitions whose rebuild could not reach the start of their window, because the topic no longer holds it. |
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `state_rebuild_incomplete` | warn | `topic`, `partition`, `position`, `reason` | A reader rebuilding what its rules remember could not read a partition it was handed back far enough: the topic no longer holds records it never decided (`undecided_records_gone`), or the last record it committed, from which the window is measured (`last_committed_record_gone`). Its rules count from where the topic begins. |
 
 ## Services
 
@@ -219,6 +293,22 @@ How it fails, and what says so:
 - The gateway is full: `503 gateway_at_capacity`, counted among the rejections by
   that reason, with the in-flight bytes or requests at their ceiling.
 - Agents send what cannot be admitted: the rejections by reason.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `agent_roster_read` | info | `agents_topic`, `agents_known`, `agents_refused` | The gateway read the agent log through before opening its listener: the agents it knows, and those it admits nothing from because their record could not be read. |
+| `rate_limit_off` | warn | `setting` | The listener limits no caller's rate, because the setting it names turned it off. |
+| `batch_admitted` | info | `stream`, `batch_id`, `records` | The backbone holds a batch of the stream, and the agent is answered that it can let go of it. |
+| `batch_rejected` | warn | `stream`, `batch_id`, `code`, `field`, `event_index`, `body_bytes`, `decoded_bytes` | A batch the gateway refused, by the code the agent is answered with: where it broke the contract, by field and event, or for `batch_too_large` what its body and its decoding would hold. |
+| `batch_not_durable` | error | `stream`, `batch_id`, `records`, `error` | The backbone did not take a batch: the agent is answered `503` and keeps its copy. |
+| `agent_admission_refused` | warn | `offset`, `key`, `error` | A record of the agent log could not be read, and the agent it names is admitted nothing until a record about it can be. |
+| `agent_roster_stale` | warn | `confirmed_ago`, `behind`, `error` | The roster went past its bound without being found to hold every decision the agent log holds, so the gateway admits nothing: when it was last confirmed, how far behind it was, and why it could not ask. |
+| `agent_roster_current` | info | — | The roster is confirmed again, and the gateway admits again. |
+| `agent_certificate_refused` | warn | `agent_id`, `tenant_id`, `route`, `refusals`, `first_refused_at`, `last_refused_at` | Requests refused for presenting a certificate the registry replaced, once the backbone took their record for the fleet judge: how many, on which route, and when the first and the last were refused. |
+| `agent_refusals_unpublished` | warn | `records`, `error` | The backbone did not take the refusals gathered since the last sweep; they are kept and published again. |
+| `gateway_beacon_unsent` | warn | `admitting`, `error` | The backbone did not take the beacon saying whether the gateway admits; a fleet judge that hears no gateway admit stops judging silence. |
 
 ### control-api
 
@@ -289,6 +379,63 @@ How it fails, and what says so:
   and the `policy_reload_refused` log line, and the process stays pinned to the
   policy it had.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `control_api_configured` | info | `address`, `policy`, `roles`, `bindings`, `session_lifetime`, `session_key_configured`, `rulesets_topic`, `rulesets_published`, `ruleset_active`, `ruleset_activations`, `alert_store_database`, `agents_topic`, `agent_findings_topic`, `liveness_horizon`, `liveness_backdating`, `permissions_not_shown_to_callers`, `renewal_address`, `enrollment_address`, `agent_authority`, `agent_authority_expires_at`, `agent_certificate_lifetime`, `agent_policy_signers`, `agent_update_root`, `agent_rollout_interval`, `agent_fleet_interval` | The settings the control plane started with: its listeners, the agent authority, the topics, the policy, the sessions, and the rulesets it found published and active. |
+| `policy_pinned` | info | `policy`, `roles`, `bindings` | The process decides by this policy now: its digest, roles and bindings. |
+| `policy_reload_refused` | error | `error` | The policy source could not be read again, or does not hold a policy; the process stays pinned to the one it has. |
+| `rate_limit_off` | warn | `setting` | The operators' listener limits no caller's rate, because the setting it names turned it off. |
+| `starting_ruleset_published` | info | `ruleset`, `rules` | The rules the installation starts from were published as a ruleset. |
+| `starting_ruleset_activated` | info | `ruleset`, `replaced` | The ruleset the installation starts from was put in force, since no person had put another. |
+| `starting_ruleset_empty` | warn | `active` | The rules the installation starts from hold none, so nothing is published from them; `active` is the ruleset in force. |
+| `starting_ruleset_refused` | error | `ruleset`, `rule`, `revision`, `active` | The rules the installation starts from would publish a rule again at a revision the log holds asking something else, so they are not published, and `active` stays in force. |
+| `ruleset_record_refused` | warn | `offset`, `key`, `error` | A record of the ruleset log could not be read while it was replayed, and was stepped over. |
+| `control_request_allowed` | info | `route`, `subject`, `policy`, `session`, `permission` | The guard let a caller through to a route: who, by which policy, in which session if it used one, and the permission the route needs if it needs one. |
+| `control_request_refused` | warn | `route`, `subject`, `code`, `method`, `path`, `status` | The guard refused a request before its route saw it: who asked, and the code and status they were answered with. |
+| `request_not_answered` | error | `code`, `error` | A request the control plane could not answer for want of what it depends on, a store, the backbone, the authority or a setting: it is answered `503` with `code`, and the error is written here and never in the answer. |
+| `audit_record_unwritten` | error | `action`, `code`, `error` | The audit record of a refusal, a failure or a change made outside a transaction could not be written to the outbox: a session it records is ended, and a policy it records is not served. |
+| `audit_records_unreadable` | warn | `error` | The outbox could not be read; what it holds is carried at a later sweep. |
+| `audit_records_not_published` | warn | `records`, `first`, `error` | The audit topic did not take what the outbox holds; it is carried again at the next sweep. |
+| `audit_records_not_cleared` | warn | `records`, `first`, `error` | The outbox could not record what the audit topic took, or still holds what this sweep carried first; it is carried again, and the audit writer finds it chained already. |
+| `ruleset_audit_records_unwritten` | warn | `error` | The audit records of what the ruleset log says was published and activated could not be written to the outbox; they are written at the next pass. |
+| `ruleset_audit_record_refused` | error | `ruleset`, `error` | The audit record of a ruleset publication or activation could not be made from what the ruleset log holds, so the trail will not carry it. |
+| `agent_admission_not_published` | warn | `agent_id`, `revision`, `error` | What was decided about an agent did not reach the agent log; it is carried at the next sweep, and gateways admit by what they were told before. |
+| `agent_admission_not_rewritten` | warn | `agent_id`, `revision`, `error` | A decision the agent log holds in an older shape could not be written again in the shape this build writes; it is tried again at the next sweep. |
+| `agent_admissions_unreadable` | warn | `error` | The registry could not be read for the decisions the agent log was not told, or holds in an older shape. |
+| `enrollment_token_minted` | info | `token_id`, `tenant_id`, `agent_id`, `name_prefix`, `uses`, `expires_at`, `actor` | An operator minted an enrollment token: for which tenant, agent or name prefix, how many uses, until when. |
+| `enrollment_token_revoked` | info | `token_id`, `tenant_id`, `actor` | An operator revoked an enrollment token. |
+| `agent_enrolled` | info | `agent_id`, `tenant_id`, `token_id`, `serial`, `again` | An installation enrolled with a token and was issued a certificate; `again` when it was answered again with the one issued before. |
+| `agent_certificate_renewed` | info | `agent_id`, `serial`, `authority` | An agent replaced its certificate with one the authority signed. |
+| `agent_certificate_renewal_refused` | warn | `agent_id`, `reason` | An agent asked to renew a certificate the registry had replaced, and was refused; the certificate it presented is not written down. |
+| `agent_certificate_refused` | warn | `agent_id`, `route`, `reason` | The agent listener refused a request presented with a certificate the registry replaced. |
+| `agent_replaced_certificate_unrecorded` | warn | `agent_id`, `error` | A replaced certificate presented again could not be recorded against its agent, so no finding comes of this use; the request is refused all the same. |
+| `agent_finding_decided` | info | `agent_id`, `kind`, `state`, `finding_id` | The findings log took a decision about a replaced certificate presented to the agent listener: where the finding stands. |
+| `agent_findings_not_decided_again` | warn | `error` | The findings still open could not be decided again for the day, as the store's retention needs; they are decided again at the next sweep. |
+| `agent_findings_unreadable` | warn | `error` | The decisions the findings log has not taken could not be read. |
+| `agent_findings_not_published` | warn | `decisions`, `error` | The findings log did not take the decisions about agents; they are published again at the next sweep. |
+| `agent_findings_unrecorded` | warn | `agent_id`, `error` | The findings log took a decision the registry could not then record as carried; it is published again at the next sweep. |
+| `agent_liveness_unavailable` | warn | `error` | An agent, or a page of agents, was answered without when each was last seen, because the store holding it did not answer. |
+| `agent_status_unavailable` | warn | `error` | An agent, or a page of agents, was answered without its newest status report, because the store holding it did not answer. |
+| `agent_findings_unavailable` | warn | `error` | An agent was answered without its open findings, because the store holding them did not answer. |
+| `agent_posture_unavailable` | warn | `error` | An agent was answered without its assessments, because the store holding them did not answer. |
+| `agent_fleet_unread` | warn | `error` | The whole fleet could not be read; its gauges keep what they last read. |
+| `agent_policy_published` | info | `tenant_id`, `revision`, `policy_id`, `targets`, `digest_sha256`, `signed_by`, `published_by`, `expires_at` | An operator published a signed agent policy: for which tenant, at which revision, naming how many agents, signed by whom, until when. |
+| `agent_update_root_published` | info | `version`, `digest_sha256`, `signed_by`, `published_by`, `expires_at` | An operator published an update root, under which an agent verifies the catalogs it is offered. |
+| `agent_package_published` | info | `sha256`, `size`, `published_by` | An operator published the package of a release, by its digest. |
+| `agent_update_catalog_published` | info | `version`, `releases`, `digest_sha256`, `signed_by`, `published_by`, `expires_at` | An operator published a signed catalog of releases. |
+| `agent_release_assigned` | info | `tenant_id`, `version`, `agents`, `assigned_by` | An operator assigned a release to agents of a tenant. |
+| `agent_rollout_started` | info | `rollout_id`, `tenant_id`, `version`, `agents`, `waves`, `failures`, `started_by` | An operator started a rollout of a release: to how many agents, in how many waves, pausing at how many failures. |
+| `agent_rollout_changed` | info | `rollout_id`, `tenant_id`, `action`, `state`, `wave`, `changed_by` | An operator paused, resumed, advanced or aborted a rollout, and the state and wave it reached. |
+| `agent_rollout_wave_opened` | info | `rollout_id`, `tenant_id`, `version`, `wave`, `reached`, `running`, `failed`, `reason` | The platform opened the next wave of a rollout on what it read of the agents it reached. |
+| `agent_rollout_paused` | warn | `rollout_id`, `tenant_id`, `version`, `wave`, `reached`, `running`, `failed`, `reason` | The platform paused a rollout on what it read of the agents it reached, and why. |
+| `agent_rollouts_unreadable` | warn | `error` | The rollouts in force could not be read; none is gated until they can be. |
+| `agent_rollout_catalog_unread` | warn | `error` | The newest catalog could not be read and verified: rollouts are read without it, and an agent that cannot take its release is not foreseen. |
+| `agent_rollout_unread` | warn | `rollout_id`, `tenant_id`, `error` | How far a rollout went could not be read or recorded; it is read again at the next sweep. |
+| `vulnerability_disposition_recorded` | info | `disposition_id`, `tenant_id`, `vulnerability_id`, `agent_id`, `kind`, `expires_at`, `actor` | A person recorded a disposition of a vulnerability, on one agent or on the whole tenant, until when. |
+| `vulnerability_disposition_withdrawn` | info | `disposition_id`, `tenant_id`, `vulnerability_id`, `actor` | A person withdrew a disposition. |
+
 ### query-api
 
 The read plane: hunts, listings and the audit trail, each question recorded on
@@ -313,6 +460,20 @@ How it fails, and what says so:
   `seagull_hunt_audit_records_total` counts the record by its outcome.
 - The store is slow or down: `seagull_hunt_answer_duration_seconds` by dataset,
   `503 store_unavailable`, and `store` fails its readiness.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `query_api_configured` | info | `address`, `store_database`, `audit_topic`, `window`, `page`, `page_max`, `read_budget`, `max_inflight`, `rate_limited`, `rate_per_second`, `rate_burst`, `cursor_key_configured`, `audit_key_id` | The listener, store and audit topic the read plane started with, and the bounds it holds questions to: pages, the widest window, the read budget, the questions in flight and each caller's rate. |
+| `policy_pinned` | info | `policy`, `roles`, `bindings` | The policy the read plane decides by, read once at startup: its digest, roles and bindings. |
+| `rate_limit_off` | warn | `setting` | The listener limits no caller's rate, because the setting it names turned it off. |
+| `hunt_answered` | info | `dataset`, `records`, `window`, `elapsed` | The store answered a hunt: the records on the page, over how wide a window, in how long. |
+| `listing_answered` | info | `dataset`, `records`, `elapsed` | The store answered a listing: the records on the page, in how long. |
+| `audit_chain_verified` | info | `chain`, `verdict`, `through`, `more` | A verification of an audit chain was answered: the verdict, through which entry, and whether more of the chain is left to verify. |
+| `hunt_refused` | warn | `dataset`, `code`, `field` | A question the read plane would not put to the store, by the code the caller is answered with and the field it is about. |
+| `hunt_unanswered` | error | `dataset`, `error` | The store did not answer a question, or not in time: the caller is answered `503` or `504`. |
+| `question_not_recorded` | error | `dataset`, `error` | The audit topic did not take the record of a question, so it is not answered: the caller is answered `503`. |
 
 ### analysis-engine
 
@@ -367,6 +528,23 @@ How it fails, and what says so:
 - A ruleset it was asked to run cannot run: `seagull_ruleset_activations_total`
   by its outcome, and `seagull_ruleset_info` still names the one in force.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `analysis_engine_configured` | info | `topic`, `detections_topic`, `group`, `rules`, `rulesets_topic`, `ruleset`, `batch_events`, `state_window`, `state_observations_per_key`, `state_keys`, `state_keys_per_tenant`, `state_keys_per_rule`, `stream_keyed_by`, `sole_reader`, `state_recovery` | The topics, group and rule source the engine started with, the ruleset in force, whether it reads the stream alone, and the bounds of its detection state. |
+| `partitions_assigned` | info | `held`, `partitions`, `ruleset`, `rebuilding` | The engine was handed partitions: how many it holds of how many, the ruleset in force, and how far back it reads to rebuild what its rules remember. |
+| `ruleset_pinned` | info | `ruleset`, `replaced`, `rules`, `running` | The engine runs a ruleset now: the rules it holds, those it runs, and the one it replaced. |
+| `ruleset_runs_nothing` | warn | `ruleset` | The ruleset in force runs no rule: expected on a fresh deployment, and anywhere else a failure nothing else shows. |
+| `ruleset_not_reloaded` | warn | `error` | The rule source could not be read again, or did not compile whole; the engine runs what it ran. |
+| `ruleset_not_executable` | error | `ruleset`, `running`, `error` | A ruleset put in force on the log cannot run here whole, on the partitions this engine holds; the one named `running` stays in force here. |
+| `ruleset_record_refused` | warn | `offset`, `key`, `error` | A record of the ruleset log could not be read, and was stepped over. |
+| `detection` | info | `detection`, `rule`, `revision`, `severity`, `ruleset`, `event`, `tenant`, `agent`, `fields`, `partition`, `offset`, `count`, `threshold`, `window`, `stages`, `span`, `clock_spread`, `ordered` | A rule matched: what decided it and what it was about, the fields it read and never their values, and what a counting rule counted or a sequence spanned. The detection carries the evidence. |
+| `event_not_routed` | warn | `class`, `partition`, `offset` | An event of a class this build has no route for, stepped over. |
+| `event_not_analysable` | warn | `reason`, `detail`, `partition`, `offset` | A record the engine could not turn into an event, by why and by its position, stepped over. |
+| `detection_state_at_capacity` | warn | `outcome`, `tenant`, `rule` | The state store refused a key of a rule of a tenant, because the store, the tenant or the rule is full; said once for each tenant, rule and outcome. |
+| `detections_not_durable` | error | `attempt`, `detections`, `retry_in`, `error` | The backbone did not take a batch's detections: they are published again after `retry_in`, and nothing is committed until they are taken. |
+
 ### event-writer
 
 Stores `security.events.raw` in the telemetry store, quarantining what it cannot
@@ -389,6 +567,14 @@ How it fails, and what says so: the store does not take a batch, so
 `event-store` fails its readiness; a record it cannot store is quarantined alone,
 counted by reason.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `event_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_events`, `store_database` | The topic, group, quarantine, store and batch size the event writer started with. |
+| `event_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the event writer could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `event_batch_not_durable` | error | `attempt`, `events`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
+
 ### detection-writer
 
 Stores `security.detections` in the analytical store.
@@ -406,6 +592,14 @@ Readiness: `backbone`, `backbone-access`, `detection-store`.
 | `seagull_detectionstore_write_duration_seconds` | histogram | — | Time spent making a batch of detections durable in the store. |
 
 How it fails, and what says so: as the event writer, with `detection-store`.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `detection_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_detections`, `store_database` | The topic, group, quarantine, store and batch size the detection writer started with. |
+| `detection_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the detection writer could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `detection_batch_not_durable` | error | `attempt`, `detections`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
 
 ### alert-writer
 
@@ -433,6 +627,15 @@ How it fails, and what says so: PostgreSQL does not take a batch, so
 `seagull_alertstore_unspoken_key_parts_total`, which is an alerting file to
 correct, not an outage.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `alert_writer_configured` | info | `topic`, `group`, `batch_detections`, `severity_floor`, `alerting_document`, `tuning`, `folds`, `suppressions`, `store_database` | The topic, group, store and batch size the writer started with, and what the estate's alerting file holds: its tuning, folds, suppressions and the lowest severity it raises. |
+| `detection_not_raised` | warn | `reason`, `detail`, `partition`, `offset` | A record that did not become an alert, by why and by its position, stepped over; the detection writer quarantines the same records. |
+| `alert_key_part_unspoken` | warn | `rule`, `part`, `tuning` | A key part the alerting file folds a rule's detections on says nothing about them, so it keeps no two apart; said once for each rule and part. |
+| `alert_batch_not_durable` | error | `attempt`, `candidates`, `stories`, `retry_in`, `error` | PostgreSQL did not take a batch's alerts and incidents: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
+
 ### inventory-projector
 
 Folds `security.inventory.raw` into the current state of every asset.
@@ -452,6 +655,14 @@ Readiness: `backbone`, `backbone-access`, `inventory-store`.
 | `seagull_inventorystore_write_duration_seconds` | histogram | — | Time spent making a batch of inventory durable in the store. |
 
 How it fails, and what says so: as the event writer, with `inventory-store`.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `inventory_projector_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the inventory projector started with. |
+| `inventory_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the inventory projector could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `inventory_batch_not_durable` | error | `attempt`, `items`, `scans`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
 
 ### status-projector
 
@@ -473,6 +684,14 @@ Readiness: `backbone`, `backbone-access`, `status-store`.
 How it fails, and what says so: as the event writer, with `status-store`; while
 it is behind, how fresh an agent's liveness reads is behind by as much.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `status_projector_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the status projector started with. |
+| `status_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the status projector could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `status_batch_not_durable` | error | `attempt`, `reports`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
+
 ### assessment-projector
 
 Keeps the newest assessment of every check an agent runs.
@@ -491,6 +710,14 @@ Readiness: `backbone`, `backbone-access`, `assessment-store`.
 | `seagull_assessmentstore_write_duration_seconds` | histogram | — | Time spent making a batch of assessments durable in the store. |
 
 How it fails, and what says so: as the event writer, with `assessment-store`.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `assessment_projector_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the assessment projector started with. |
+| `assessment_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the assessment projector could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `assessment_batch_not_durable` | error | `attempt`, `assessments`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
 
 ### fleet-judge
 
@@ -521,6 +748,16 @@ log by `seagull_fleetjudge_status_behind_records`; a fleet past its ceiling stop
 it too, counted by `seagull_fleetjudge_agents_refused_total`; what the backbone
 did not take waits in `seagull_fleetjudge_unpublished_decisions`.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `fleet_judge_configured` | info | `status_topic`, `agents_topic`, `gateways_topic`, `findings_topic`, `refusals_topic`, `interval`, `stale_after`, `max_agents` | The logs the judge reads and writes, how often it sweeps, when an agent counts as silent, and how many agents it holds. |
+| `fleet_judge_listening` | info | `serving_gateways` | The judge reads the end of the status log while a gateway admits, so it judges silence again. |
+| `fleet_judge_not_listening` | warn | `reason`, `behind` | The judge stopped judging silence: no gateway admits (`no_gateway_admits`), the fleet is past its ceiling (`over_capacity`), or it cannot read the status log (`status_unreadable`) or is `behind` it (`status_behind`). |
+| `agent_finding_decided` | info | `agent_id`, `kind`, `state`, `finding_id` | The backbone took a decision about an agent: the kind of finding and where it stands. |
+| `agent_findings_unpublished` | warn | `decisions`, `error` | The backbone did not take the judge's decisions; they wait and are published again at the next sweep. |
+
 ### agent-finding-writer
 
 Stores the findings about agents the fleet judge and the control plane decide.
@@ -539,6 +776,14 @@ Readiness: `backbone`, `backbone-access`, `agent-finding-store`.
 | `seagull_agentfindingstore_write_duration_seconds` | histogram | — | Time spent making a batch of agent finding decisions durable in the store. |
 
 How it fails, and what says so: as the event writer, with `agent-finding-store`.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `agent_finding_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the agent finding writer started with. |
+| `agent_finding_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the agent finding writer could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `agent_finding_batch_not_durable` | error | `attempt`, `decisions`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
 
 ### audit-writer
 
@@ -569,6 +814,20 @@ newest checkpoint lost entries the writer signed for and is never extended, so
 its batch is retried, counted as `seagull_auditstore_batches_total{outcome="diverged"}`,
 and the lag grows; otherwise as the event writer, with `audit-store`.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `audit_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database`, `signing_key_id`, `retention`, `verify_interval` | The topic, group, quarantine, store and batch size the writer started with, the key it signs checkpoints with, how often it verifies the chains, and how long it keeps them. |
+| `audit_record_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | An audit record the writer could not chain, once the quarantine topic took it, by why and by the position it was read from. |
+| `audit_batch_not_durable` | error | `attempt`, `events`, `refused`, `retry_in`, `error` | The store did not take a batch, or a chain stands apart from its newest checkpoint: the batch is decided again from what the store holds after `retry_in`, and nothing is committed until it is durable. |
+| `audit_chain_broken` | error | `chain`, `broken_at`, `cause`, `pruned_through` | A chain failed verification at `broken_at`, for `cause`: evidence the trail was altered. |
+| `audit_chain_unverified` | error | `chain`, `error` | A chain could not be verified on this pass: the store could not be read through it, or it was pruned under every attempt. |
+| `audit_chains_unread` | error | `error` | The keeper could not list the chains, so it verified none on this pass. |
+| `audit_range_sealed` | info | `chain`, `pruned_through`, `sequence` | The keeper sealed a verified chain as pruned through an entry past its retention; the entries are removed at a later pass. |
+| `audit_chain_pruned` | info | `chain`, `through`, `entries` | The keeper removed the entries of a chain through a range sealed as pruned. |
+| `audit_chain_not_pruned` | error | `chain`, `error` | A verified chain could not be sealed or pruned past its retention; it is tried again at the next pass. |
+
 ### advisory-importer
 
 Follows the vulnerability feeds a deployment names and publishes what they list
@@ -596,6 +855,17 @@ How it fails, and what says so: a feed that cannot be reached leaves
 copy of that feed stays exactly as fresh as it was; the matcher refuses to close
 anything on intelligence older than `SEAGULL_VULNERABILITY_MATCHER_FRESHNESS`.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `advisory_importer_configured` | info | `topic`, `export`, `feeds`, `interval`, `concurrency` | The feeds the importer follows, where it reads them, how often and with how many readers, and the topic it publishes to. |
+| `advisory_record_unreadable` | warn | `offset`, `error` | A record the importer published before could not be read back at startup; the advisory it held is asked for again. |
+| `advisory_feed_reading` | info | `feed`, `read`, `owed`, `published`, `refused` | How far the importer is through a feed, every thousand records: read, owed, published and refused so far. |
+| `advisory_feed_followed` | info | `feed`, `outcome`, `listed`, `held`, `published`, `refused`, `failure` | An attempt to follow a feed ended: whether it read everything listed, what it published and refused, how many advisories the platform holds from the feed, and why it stopped when it did not finish. |
+| `advisory_refused` | warn | `feed`, `advisory`, `reason` | An advisory the importer would not publish, and why. |
+| `advisory_feed_sync_not_published` | error | `feed`, `error` | The backbone did not take the record of an attempt to follow a feed, which is how the stores learn how fresh the feed is. |
+
 ### advisory-writer
 
 Stores `security.advisories` in the vulnerability intelligence store.
@@ -615,6 +885,14 @@ Readiness: `backbone`, `backbone-access`, `advisory-store`.
 
 How it fails, and what says so: as the event writer, with `advisory-store`; the
 first reading of a large feed is a burst its lag shows and works off.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `advisory_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the advisory writer started with. |
+| `advisory_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the advisory writer could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `advisory_batch_not_durable` | error | `attempt`, `advisories`, `affected`, `syncs`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
 
 ### vulnerability-matcher
 
@@ -638,6 +916,14 @@ How it fails, and what says so: a store owner that is behind makes the matcher
 wait, shown by `seagull_matching_settle_seconds` by owner; a batch whose decisions
 the backbone did not take is decided again.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `vulnerability_matcher_configured` | info | `inventory_topic`, `advisory_topic`, `finding_topic`, `group`, `batch_records`, `freshness`, `store_database` | The streams the matcher reads, the topic it publishes to, the store it decides from, and the oldest intelligence it closes a finding on. |
+| `owner_not_settled` | warn | `group`, `topic`, `waited` | The matcher has waited more than thirty seconds for the owner of a store to have stored what a batch is about, and goes on waiting. |
+| `finding_batch_not_published` | error | `attempt`, `records`, `retry_in`, `error` | A batch's decisions could not be made or published: the batch is decided again after `retry_in`, and nothing is committed until they are. |
+
 ### finding-writer
 
 Stores the matcher's decisions about findings.
@@ -658,6 +944,14 @@ Readiness: `backbone`, `backbone-access`, `finding-store`.
 
 How it fails, and what says so: as the event writer, with `finding-store`.
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `finding_writer_configured` | info | `topic`, `quarantine_topic`, `group`, `batch_records`, `store_database` | The topic, group, quarantine, store and batch size the finding writer started with. |
+| `finding_quarantined` | warn | `reason`, `detail`, `partition`, `offset` | A record the finding writer could not store, once the quarantine topic took it, by why and by the position it was read from; its payload is not logged. |
+| `finding_batch_not_durable` | error | `attempt`, `findings`, `assessments`, `refused`, `retry_in`, `error` | The store or the quarantine did not take a batch: it is written again after `retry_in`, which doubles up to its bound, and nothing is committed until it is durable. |
+
 ## Jobs
 
 A job runs once, applies what it owns and exits. It exports nothing and reports
@@ -669,14 +963,45 @@ what it changed.
 Applies the backbone's topology and its principals and grants
 ([ADR 60](decisions/0060-a-component-reaches-the-backbone-as-itself-and-is-held-to-its-grant.md)).
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `backbone_topology_changed` | info | `change` | A change the job made to a topic, one line each, written even when a later one fails. |
+| `backbone_topology_current` | info | `events_topic`, `quarantine_topic`, `detections_topic`, `changes` | The backbone holds the topology, after the changes counted. |
+| `backbone_durability` | info, warn | `durability`, `replicas`, `min_in_sync_replicas`, `acknowledged_by` | What an acknowledgement of the backbone is worth on the weakest topic of the topology, as declared: `warn` when the topology is declared for development or fewer than two replicas hold a record once it is acknowledged. |
+| `backbone_principals_not_applied` | warn | `reason` | The backbone authenticates nobody, so no principal and no grant was applied. |
+| `backbone_principals_changed` | info | `change` | A change the job made to a principal or a grant, one line each, written even when a later one fails. |
+| `backbone_principals_current` | info | `components`, `changes` | Every component's principal and grant is in place, after the changes counted. |
+
 ### store-migrator
 
 Applies the telemetry store's schema and makes the store's users
 ([ADR 61](decisions/0061-a-component-reaches-the-store-as-itself-and-is-held-to-its-grant.md)).
 
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `migration_applied` | info | `migration` | A migration the job applied and recorded, one line each, written even when a later one fails. |
+| `table_rebuild_started` | info | `table`, `engine`, `sorting_key` | A table is rebuilt to the engine and sorting key a migration declares, copied partition by partition beside it. |
+| `table_rebuild_partition_copied` | info | `table`, `partition` | A partition of the table was copied into its rebuild. |
+| `table_rebuild_exchanged` | info | `table` | The rebuild took the table's name, and the old table the rebuild's. |
+| `table_rebuild_finished` | info | `table`, `copied_again_after_block` | What reached the old table during the copy, past the block named, was copied into the rebuild, and the old table was dropped. |
+| `store_schema_current` | info | `database`, `applied` | The store holds the schema, after the migrations counted. |
+| `store_principals_changed` | info | `change` | A change the job made to a user or a grant, one line each, written even when a later one fails. |
+| `store_principals_current` | info | `database`, `components`, `changes` | Every component's user and grant is in place, after the changes counted. |
+
 ### control-migrator
 
 Applies the control plane's PostgreSQL schema.
+
+Logs:
+
+| Event | Level | Fields | Says |
+| --- | --- | --- | --- |
+| `migration_applied` | info | `migration` | A migration the job applied and recorded, one line each, written even when a later one fails. |
+| `control_store_schema_current` | info | `database`, `applied` | PostgreSQL holds the schema, after the migrations counted. |
 
 ## Objectives
 

@@ -13,7 +13,8 @@ This document is the contract for the last two, and for the
 the source what every executable exports, which readiness checks it reports and
 which events it logs, and refuses this document when the two differ either way.
 A signal or an event is added, renamed or given another label or field here in
-the change that does it in the code.
+the change that does it in the code. Why it is held this way is
+[ADR 64](decisions/0064-every-process-owes-the-signals-and-the-log-lines-its-contract-declares.md).
 
 ## Conventions
 
@@ -1081,3 +1082,13 @@ network it shares with the services, which no store and no broker joins, and
 keeps 30 days so an objective can be read over its 28; Grafana reaches
 Prometheus alone and keeps nothing between starts, everything it shows being
 provisioned from the repository.
+
+## Tracing
+
+No process starts or carries a trace. An objective measures from an instant a
+record already carries, its publication, to the moment its reader made durable
+what it did with it, read as a histogram, and a request is followed from its log
+lines to the audit record of what it changed or asked by its `request_id`. A
+trace context in every record's headers would be paid by every record to answer
+what those instants answer. When that is asked again is in
+[ADR 64](decisions/0064-every-process-owes-the-signals-and-the-log-lines-its-contract-declares.md).

@@ -82,6 +82,8 @@ type function struct {
 	where    string
 	declares []instrument
 	calls    []string
+	names    []string
+	logs     []loggedLine
 }
 
 type instrumentedSource struct {
@@ -89,9 +91,12 @@ type instrumentedSource struct {
 	constants   map[string]map[string]string
 	functions   map[string]*function
 	methods     []*function
+	typeMethods map[string][]*function
 	executables map[string][]string
 	readiness   map[string][]string
+	carried     map[string][]string
 	refusals    []string
+	logRefusals []string
 }
 
 func readInstrumentedSource(t *testing.T) *instrumentedSource {
@@ -107,8 +112,10 @@ func readInstrumentedSource(t *testing.T) *instrumentedSource {
 		root:        root,
 		constants:   map[string]map[string]string{},
 		functions:   map[string]*function{},
+		typeMethods: map[string][]*function{},
 		executables: map[string][]string{},
 		readiness:   map[string][]string{},
+		carried:     map[string][]string{},
 	}
 	for _, tree := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {
@@ -229,9 +236,13 @@ func (s *instrumentedSource) collectFunctions(files *token.FileSet, directory st
 				}
 				entry.declares = append(entry.declares, made.instrument)
 			}
+			s.collectLogs(files, path, imports, entry, declared)
 			if declared.Recv != nil {
 				entry.where = fmt.Sprintf("%s (method %s)", entry.where, declared.Name.Name)
 				s.methods = append(s.methods, entry)
+				if receiver := receiverType(declared.Recv); receiver != "" {
+					s.typeMethods[path+"."+receiver] = append(s.typeMethods[path+"."+receiver], entry)
+				}
 				continue
 			}
 			key := path + "." + declared.Name.Name
@@ -497,15 +508,19 @@ type documentedService struct {
 	carries   []string
 	readiness []string
 	signals   []instrument
+	logs      []loggedEvent
 	prose     []string
 }
 
 type signalDocument struct {
 	labels    map[string]string
+	fields    map[string]string
 	sets      map[string][]instrument
+	setLogs   map[string][]loggedEvent
 	setTitles map[string]string
 	services  map[string]*documentedService
 	jobs      []string
+	jobLogs   map[string][]loggedEvent
 }
 
 func slug(heading string) string {
@@ -525,18 +540,21 @@ func readSignalDocument(t *testing.T) signalDocument {
 	t.Helper()
 	document := signalDocument{
 		labels:    map[string]string{},
+		fields:    map[string]string{},
 		sets:      map[string][]instrument{},
+		setLogs:   map[string][]loggedEvent{},
 		setTitles: map[string]string{},
 		services:  map[string]*documentedService{},
+		jobLogs:   map[string][]loggedEvent{},
 	}
-	section, heading := "", ""
+	section, heading, logging := "", "", false
 	for number, line := range strings.Split(string(read(t, "docs", signalContract)), "\n") {
 		if found := contractSection.FindStringSubmatch(line); found != nil {
-			section, heading = found[1], ""
+			section, heading, logging = found[1], "", false
 			continue
 		}
 		if found := contractHeading.FindStringSubmatch(line); found != nil {
-			heading = found[1]
+			heading, logging = found[1], false
 			switch section {
 			case "Shared signals":
 				document.setTitles[slug(heading)] = heading
@@ -555,7 +573,24 @@ func readSignalDocument(t *testing.T) signalDocument {
 			}
 			continue
 		}
-		if heading == "" || (section != "Shared signals" && section != "Services") {
+		if section == "Log lines" {
+			if found := contractField.FindStringSubmatch(line); found != nil {
+				document.fields[found[1]] = strings.TrimSpace(found[2])
+			}
+			continue
+		}
+		if heading == "" || (section != "Shared signals" && section != "Services" && section != "Jobs") {
+			continue
+		}
+		if line == "Logs:" {
+			logging = true
+			continue
+		}
+		if logging {
+			document.readLogRow(t, number, section, heading, line)
+			continue
+		}
+		if section == "Jobs" {
 			continue
 		}
 		if service := document.services[heading]; section == "Services" && !strings.HasPrefix(line, "|") && !strings.HasPrefix(line, "Carries ") {

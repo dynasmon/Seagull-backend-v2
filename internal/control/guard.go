@@ -11,7 +11,6 @@ import (
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/internal/authz"
-	"github.com/dynasmon/Seagull-backend-v2/internal/platform/log"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/ratelimit"
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
@@ -185,10 +184,7 @@ func (g *Guard) Handle(route string, requirement Requirement, next http.Handler)
 		}
 
 		g.audit(r, route, caller, requirement)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(
-			log.With(r.Context(), slog.String("subject", caller.Subject)),
-			callerKey{}, caller,
-		)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller)))
 	})
 }
 

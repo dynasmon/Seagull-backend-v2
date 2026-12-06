@@ -36,6 +36,10 @@ The operational listener binds to loopback unless a deployment says otherwise.
 A container that needs to be scraped sets `SEAGULL_OPS_ADDRESS` explicitly, so
 exposing metrics and readiness is always a visible decision.
 
+What each process reports ready on and exports there, the lines it writes at
+each level, and the objectives the platform is held to are in
+[the signal contract](observability.md).
+
 ### ingest-gateway
 
 | Variable | Default | Meaning |

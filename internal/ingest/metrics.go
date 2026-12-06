@@ -60,6 +60,9 @@ func NewMetrics(registry *metrics.Registry) *Metrics {
 			Buckets:   []float64{1, 5, 30, 120, 600, 3600, 86400},
 		}),
 	}
+	for _, outcome := range []string{"accepted", "rejected", "unavailable"} {
+		instruments.batches.WithLabelValues(outcome)
+	}
 	registry.MustRegister(
 		instruments.batches,
 		instruments.events,

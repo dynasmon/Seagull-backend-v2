@@ -190,6 +190,9 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 
 	consumer.client = client
 	consumer.endOffsets = offsetLister{Client: kadm.NewClient(client), client: client}
+	for _, topic := range topics {
+		consumer.metrics.reading(topic)
+	}
 	return consumer, nil
 }
 

@@ -24,6 +24,12 @@ renamed or relabelled here in the change that does it in the code.
   a method, never as package state.
 - What happened to one record, one agent or one tenant is in the record and in
   the log line, never in a label.
+- A labelled series an objective divides is exported at zero, for every value
+  its process knows, from the moment its instrument is made: the outcomes its
+  package names, the topics its reader reads. `rate()` cannot see the increase
+  that brings a series into being, so a term born at its first increment would
+  leave the ratio short of what it counted, while the term beside it, counted
+  from zero, would not be.
 - A readiness check names a dependency without which the process cannot do its
   work. `/readyz` answers the verdict alone, since it is reachable from the
   operational network; the names are here.

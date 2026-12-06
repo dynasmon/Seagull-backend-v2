@@ -333,7 +333,7 @@ func TestOneProcessExposesEveryListenerOnOneOperationalSurface(t *testing.T) {
 	}
 	for _, expected := range []string{
 		`route="ingest_events"`,
-		`seagull_ingest_batches_total{outcome="accepted"}`,
+		"seagull_ingest_batches_total{outcome=\"accepted\"} 1\n",
 		`seagull_ingest_event_lag_seconds_bucket`,
 	} {
 		if !strings.Contains(string(body), expected) {

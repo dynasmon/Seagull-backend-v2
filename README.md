@@ -60,6 +60,7 @@ not. The agent is released separately, and the messages the two exchange live in
 - **Inventory**: packages, services and accounts per asset. What is current is what the newest full scan named, and nothing is deleted. [ADR 27](docs/decisions/0027-inventory-is-a-record-kind-of-its-own.md), [43](docs/decisions/0043-a-record-keeps-apart-what-one-identity-would-fold.md)
 - **Vulnerabilities**: advisories from OSV for Debian, Ubuntu, Alpine, Rocky Linux and AlmaLinux, matched against installed packages into one finding per package and CVE. Risk acceptances are kept apart. [ADR 28](docs/decisions/0028-vulnerability-intelligence-is-read-from-its-source.md), [49](docs/decisions/0049-a-finding-is-decided-by-one-reader-from-the-stores-their-owners-filled.md), [52](docs/decisions/0052-a-disposition-is-kept-beside-the-findings-it-covers.md)
 - **Replay and failure**: a consumer commits only after its work is durable, a poison record goes to quarantine, and a replay gives the same rows and detections. [ADR 12](docs/decisions/0012-storage-is-owned-per-workload.md), [23](docs/decisions/0023-state-is-owned-by-the-partition-and-rebuilt-by-reading-it-back.md), [34](docs/decisions/0034-a-stored-event-is-named-by-the-agent-that-sent-it.md), [39](docs/decisions/0039-a-detection-is-named-by-the-agent-and-identifier-of-every-event-that-decided-it.md)
+- **Operational signals**: what every process exports, reports ready on and logs is a contract the build holds the source to, with no agent, event or tenant in a label; seven objectives over 28 days alert on how fast they spend their budget, and Grafana draws a dashboard for every service from the contract. [ADR 64](docs/decisions/0064-every-process-owes-the-signals-and-the-log-lines-its-contract-declares.md)
 
 ## Architecture
 
@@ -186,6 +187,7 @@ pinned by digest, actions by commit, and release tags are signed.
 
 - [Architecture decisions](docs/decisions): why the platform looks like this, one record per decision.
 - [Configuration reference](docs/configuration.md): every setting, the acknowledgement contract, the topics and the store.
+- [Operational signals](docs/observability.md): what every process exports, reports ready on and logs, and the objectives the platform is held to.
 - [Seagull-contracts](https://github.com/dynasmon/Seagull-contracts): the messages agents, the platform and the portal exchange.
 
 ## License

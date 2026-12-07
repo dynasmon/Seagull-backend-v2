@@ -49,13 +49,13 @@ each level, and the objectives the platform is held to are in
 | `SEAGULL_GATEWAY_TLS_KEY` | required | server private key |
 | `SEAGULL_GATEWAY_AGENT_CA` | required | authority that agent certificates must chain to |
 | `SEAGULL_GATEWAY_MAX_BODY` | `8MiB` | ceiling on a batch body, counted as it is read |
-| `SEAGULL_GATEWAY_MAX_INFLIGHT_BYTES` | `128MiB` | what the requests in flight hold at once across every caller: each body and what decoding it allocates, weighed before it is decoded |
+| `SEAGULL_GATEWAY_MAX_INFLIGHT_BYTES` | `128MiB` | what the requests in flight hold at once across every caller: each body and what decoding it allocates, weighed before it is decoded; it also bounds what each stream's backbone client holds of what agents sent, since a batch answered `503` at the publish budget outlives its request |
 | `SEAGULL_GATEWAY_MAX_INFLIGHT_REQUESTS` | `512` | requests held at once across every caller |
 | `SEAGULL_GATEWAY_MAX_EVENTS_PER_BATCH` | `1000` | ceiling on events in one batch |
 | `SEAGULL_GATEWAY_MAX_RECORDS_PER_BATCH` | `64` | ceiling on inventory records in one batch, alongside the contract's 20,000 items |
 | `SEAGULL_GATEWAY_MAX_REPORTS_PER_BATCH` | `16` | ceiling on status reports in one batch, at most the contract's 16 |
 | `SEAGULL_GATEWAY_MAX_ASSESSMENTS_PER_BATCH` | `16` | ceiling on assessments in one batch, at most the contract's 16 |
-| `SEAGULL_GATEWAY_PUBLISH_TIMEOUT` | `10s` | budget for making a batch durable |
+| `SEAGULL_GATEWAY_PUBLISH_TIMEOUT` | `10s` | budget for making a batch durable, kept whether a broker refuses it, holds it unanswered or is gone: a batch answered `503` at the budget may still land, and the agent's resend lands it again |
 | `SEAGULL_GATEWAY_RATE_PER_SECOND` | `200` | per-agent batch budget, at least 1; `unlimited` turns the limiter off and is logged as a warning |
 | `SEAGULL_GATEWAY_RATE_BURST` | `400` | per-agent burst |
 | `SEAGULL_GATEWAY_RATE_TRACKED_AGENTS` | `10000` | how many agents the limiter remembers |

@@ -77,7 +77,9 @@ func load(parser *config.Parser) (configuration, error) {
 		maxBodyBytes: parser.Bytes("SEAGULL_GATEWAY_MAX_BODY", 8<<20, 64<<10, 64<<20),
 
 		// The body ceiling is per request and multiplies by however many
-		// connections arrive at once.
+		// connections arrive at once. A stream's producer holds no more than this
+		// of what agents sent, as a batch given up at the publish budget outlives
+		// the request that carried it.
 		maxInflightBytes:    parser.Bytes("SEAGULL_GATEWAY_MAX_INFLIGHT_BYTES", 128<<20, 1<<20, 8<<30),
 		maxInflightRequests: parser.Int("SEAGULL_GATEWAY_MAX_INFLIGHT_REQUESTS", 512, 1, 100_000),
 		publishTimeout:      parser.Duration("SEAGULL_GATEWAY_PUBLISH_TIMEOUT", 10*time.Second, time.Second, time.Minute),
@@ -155,4 +157,15 @@ func load(parser *config.Parser) (configuration, error) {
 			"invalid configuration: SEAGULL_GATEWAY_ID is longer than the %d bytes every event it admits may record", event.MaxGatewayLength)
 	}
 	return loaded, nil
+}
+
+func (c configuration) admitting(topic broker.Topic, client string) broker.Config {
+	return broker.Config{
+		Brokers:          c.brokers,
+		Topic:            topic.Name,
+		MaxMessageBytes:  topic.MaxMessageBytes,
+		ClientID:         client,
+		Security:         c.security,
+		MaxBufferedBytes: c.maxInflightBytes,
+	}
 }

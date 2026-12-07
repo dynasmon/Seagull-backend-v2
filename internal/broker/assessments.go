@@ -26,7 +26,7 @@ type Assessments struct {
 }
 
 func NewAssessments(config Config) (*Assessments, error) {
-	client, err := newProducerClient(config)
+	client, err := newAdmissionClient(config)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (a *Assessments) PublishAssessments(ctx context.Context, assessments []*ass
 		})
 	}
 
-	if err := a.client.ProduceSync(ctx, written...).FirstErr(); err != nil {
+	if err := produceWithin(ctx, a.client, written...); err != nil {
 		return fmt.Errorf("publish to %s: %w", a.topic, err)
 	}
 	return nil

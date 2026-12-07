@@ -291,11 +291,14 @@ Readiness: `backbone`, `backbone-access`, `inventory-backbone`, `status-backbone
 
 How it fails, and what says so:
 
-- The backbone does not take a batch: the agent is answered
+- The backbone does not take a batch within `SEAGULL_GATEWAY_PUBLISH_TIMEOUT`,
+  whether a broker refuses it, holds it unanswered or is gone: the agent is answered
   `503 backbone_unavailable` and keeps its copy,
   `seagull_ingest_batches_total{outcome="unavailable"}` (and its inventory, status
   and assessment twins) grows, the `batch_not_durable` log line names the batch,
-  and `backbone` fails its readiness while the backbone cannot be reached.
+  and `backbone` fails its readiness while the backbone cannot be reached. A batch
+  given up at the budget may still land and the agent's resend lands it again;
+  every store keeps a record once by its identity.
 - The roster cannot be confirmed: every batch is answered `503 roster_stale` once
   `seagull_ingest_roster_confirmed_age_seconds` passes
   `seagull_ingest_roster_stale_after_seconds`, counted among the rejections by

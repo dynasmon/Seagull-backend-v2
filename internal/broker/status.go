@@ -26,7 +26,7 @@ type Status struct {
 }
 
 func NewStatus(config Config) (*Status, error) {
-	client, err := newProducerClient(config)
+	client, err := newAdmissionClient(config)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (s *Status) PublishStatus(ctx context.Context, reports []*agentv1.Status) e
 		})
 	}
 
-	if err := s.client.ProduceSync(ctx, written...).FirstErr(); err != nil {
+	if err := produceWithin(ctx, s.client, written...); err != nil {
 		return fmt.Errorf("publish to %s: %w", s.topic, err)
 	}
 	return nil

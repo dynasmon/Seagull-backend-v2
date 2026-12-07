@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
 )
 
@@ -116,6 +117,25 @@ func TestAGatewayToleratesAReplacedCertificateForAShortDeclaredWhile(t *testing.
 		if _, err := load(environment(t, map[string]string{"SEAGULL_GATEWAY_REPLACED_CERTIFICATE_TOLERANCE": outside})); err == nil ||
 			!strings.Contains(err.Error(), "SEAGULL_GATEWAY_REPLACED_CERTIFICATE_TOLERANCE") {
 			t.Errorf("a tolerance of %s was answered %v", outside, err)
+		}
+	}
+}
+
+func TestWhatAnAgentSendsIsHeldByItsProducerNoMoreThanTheGatewayHoldsAtOnce(t *testing.T) {
+	loaded, err := load(environment(t, map[string]string{"SEAGULL_GATEWAY_MAX_INFLIGHT_BYTES": "64MiB"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stream, topic := range map[string]broker.Topic{
+		"events": loaded.topology.Events, "inventory": loaded.topology.Inventory,
+		"status": loaded.topology.Status, "assessments": loaded.topology.Assessments,
+	} {
+		carried := loaded.admitting(topic, loaded.admissionRules.Gateway)
+		if carried.Topic != topic.Name || carried.MaxMessageBytes != topic.MaxMessageBytes || carried.ClientID != loaded.admissionRules.Gateway {
+			t.Errorf("the %s producer is configured for %+v, not for its topic and gateway", stream, carried)
+		}
+		if carried.MaxBufferedBytes != 64<<20 {
+			t.Errorf("the %s producer holds up to %d bytes of what agents sent, and the gateway holds %d at once", stream, carried.MaxBufferedBytes, 64<<20)
 		}
 	}
 }

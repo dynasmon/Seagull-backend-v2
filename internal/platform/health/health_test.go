@@ -3,7 +3,9 @@ package health_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,6 +96,78 @@ func TestSlowCheckCannotHangReadiness(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("readiness hung on a slow check")
+	}
+}
+
+func TestACheckDeafToItsDeadlineIsCutOffAtItsBudget(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	registry := health.New(0, 20*time.Millisecond)
+	registry.Register("hung", func(context.Context) error {
+		<-release
+		return nil
+	})
+
+	done := make(chan health.Report, 1)
+	go func() { done <- registry.Readiness(context.Background()) }()
+
+	select {
+	case report := <-done:
+		if report.Ready() {
+			t.Fatal("a check that never answered must not report ready")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("readiness waited on a check far past its budget")
+	}
+}
+
+func TestACheckStillRunningIsNotStartedAgain(t *testing.T) {
+	release := make(chan struct{})
+	var runs atomic.Int32
+	registry := health.New(0, 20*time.Millisecond)
+	registry.Register("hung", func(context.Context) error {
+		runs.Add(1)
+		<-release
+		return nil
+	})
+
+	for range 5 {
+		if registry.Readiness(context.Background()).Ready() {
+			t.Fatal("a check that never answered must not report ready")
+		}
+	}
+	if started := runs.Load(); started != 1 {
+		t.Fatalf("a check still running was started %d times", started)
+	}
+
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for !registry.Readiness(context.Background()).Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("readiness did not recover once the check answered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	answered := runs.Load()
+	if !registry.Readiness(context.Background()).Ready() {
+		t.Fatal("a check that answers was reported degraded")
+	}
+	if asked := runs.Load() - answered; asked != 1 {
+		t.Fatalf("a check that had answered was asked %d times by the next verdict, not once", asked)
+	}
+}
+
+func TestACheckThatPanicsDegradesReadinessAndTheProcessGoesOn(t *testing.T) {
+	registry := health.New(0, time.Second)
+	registry.Register("broken", func(context.Context) error { panic("the driver tripped") })
+
+	report := registry.Readiness(context.Background())
+
+	if report.Ready() {
+		t.Fatal("a check that panicked must not report ready")
+	}
+	if !strings.Contains(report.Components[0].Failure, "the driver tripped") {
+		t.Fatalf("the panic is not named among the failures: %+v", report.Components[0])
 	}
 }
 

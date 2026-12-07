@@ -134,7 +134,10 @@ The skeleton every long-running process is built on
 `up == 0` to the scraper, and `SeagullProcessDown` fires once it has been for
 five minutes; one that restarts in a loop shows a `process_start_time_seconds`
 that keeps moving, and `SeagullProcessRestarting` fires once it has moved three
-times in a quarter of an hour.
+times in a quarter of an hour. A readiness check that does not answer within
+`SEAGULL_READINESS_TIMEOUT` fails as `no answer within` that budget, and is not
+asked again until it returns, so a dependency that hangs costs readiness its budget
+and no more.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |

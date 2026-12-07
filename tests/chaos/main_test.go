@@ -1,0 +1,211 @@
+//go:build chaos
+
+package chaos_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
+	"github.com/dynasmon/Seagull-backend-v2/internal/clickhouse"
+	"github.com/dynasmon/Seagull-backend-v2/internal/devpki"
+)
+
+// The platform every scenario fails: the executables of this commit, and the
+// broker and store of a Compose project the suite owns, migrated once by the
+// platform's own jobs before the first scenario runs.
+type installation struct {
+	binaries   string
+	logs       string
+	composer   string
+	brokers    string
+	store      string
+	material   string
+	principals string
+	run        string
+	topics     broker.Topology
+	authority  *devpki.Authority
+}
+
+var installed *installation
+
+func TestMain(m *testing.M) {
+	code, err := run(m)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "chaos: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(code)
+}
+
+func run(m *testing.M) (int, error) {
+	settings := map[string]string{}
+	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE"} {
+		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_CHAOS_" + name))
+		if settings[name] == "" {
+			return m.Run(), nil
+		}
+	}
+	material, err := os.MkdirTemp("", "seagull-chaos-")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = os.RemoveAll(material) }()
+
+	token := make([]byte, 3)
+	if _, err := rand.Read(token); err != nil {
+		return 0, err
+	}
+	prepared := &installation{
+		binaries:   settings["BINARIES"],
+		logs:       settings["LOGS"],
+		composer:   settings["COMPOSE"],
+		brokers:    settings["BROKERS"],
+		store:      settings["EVENT_STORE"],
+		material:   material,
+		principals: filepath.Join(material, "store-principals"),
+		run:        hex.EncodeToString(token),
+	}
+	if err := prepared.prepare(); err != nil {
+		return 0, err
+	}
+	installed = prepared
+	return m.Run(), nil
+}
+
+func (i *installation) prepare() error {
+	if err := os.MkdirAll(i.logs, 0o750); err != nil {
+		return err
+	}
+	if err := os.Mkdir(i.principals, 0o700); err != nil {
+		return err
+	}
+	for _, grant := range clickhouse.Grants() {
+		password := make([]byte, 32)
+		if _, err := rand.Read(password); err != nil {
+			return err
+		}
+		path := filepath.Join(i.principals, string(grant.Component))
+		if err := os.WriteFile(path, []byte(hex.EncodeToString(password)), 0o600); err != nil {
+			return err
+		}
+	}
+
+	authority, err := devpki.NewAuthority("Seagull chaos agents", 24*time.Hour)
+	if err != nil {
+		return err
+	}
+	server, err := authority.IssueServer("ingest-gateway", []string{"localhost", "127.0.0.1"}, 24*time.Hour)
+	if err != nil {
+		return err
+	}
+	for name, content := range map[string][]byte{
+		"gateway.pem":     server.CertificatePEM,
+		"gateway-key.pem": server.PrivateKeyPEM,
+		"agent-ca.pem":    authority.Material().CertificatePEM,
+	} {
+		if err := os.WriteFile(filepath.Join(i.material, name), content, 0o600); err != nil {
+			return err
+		}
+	}
+	i.authority = authority
+
+	if i.topics, err = i.declared(); err != nil {
+		return err
+	}
+	// A production Redpanda acknowledges a record once it is on disk; the image
+	// the development stack runs turns write caching on, which acknowledges from
+	// memory (ADR 41). The suite kills its one broker as a production broker
+	// dies, so it runs it as one.
+	if said, err := i.composeOutput("exec", "-T", "redpanda", "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
+		return fmt.Errorf("turn the broker's write caching off: %w\n%s", err, said)
+	}
+	if err := i.migrate("backbone-migrator", i.backbone()); err != nil {
+		return err
+	}
+	if err := i.writesThrough(); err != nil {
+		return err
+	}
+	return i.migrate("store-migrator", map[string]string{
+		"SEAGULL_EVENT_STORE_ADDRESS":  i.store,
+		"SEAGULL_EVENT_STORE_DATABASE": storeDatabase,
+		"SEAGULL_EVENT_STORE_TLS":      "false",
+		"SEAGULL_STORE_PRINCIPALS_DIR": i.principals,
+	})
+}
+
+func (i *installation) writesThrough() error {
+	client, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(i.brokers, ",")...))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	described, err := kadm.NewClient(client).DescribeTopicConfigs(ctx, i.topics.Events.Name)
+	if err != nil {
+		return fmt.Errorf("describe %s: %w", i.topics.Events.Name, err)
+	}
+	held, err := described.On(i.topics.Events.Name, nil)
+	if err != nil {
+		return fmt.Errorf("describe %s: %w", i.topics.Events.Name, err)
+	}
+	for _, entry := range held.Configs {
+		if entry.Key == "write.caching" && entry.MaybeValue() == "false" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s does not have write.caching off, so the broker would acknowledge from memory", i.topics.Events.Name)
+}
+
+func (i *installation) migrate(job string, settings map[string]string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, filepath.Join(i.binaries, job))
+	command.Env = environment(settings)
+	said, err := command.CombinedOutput()
+	if writeErr := os.WriteFile(filepath.Join(i.logs, job+".log"), said, 0o600); writeErr != nil {
+		err = errors.Join(err, writeErr)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w\n%s", job, err, said)
+	}
+	return nil
+}
+
+func (i *installation) composeOutput(arguments ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, "sh", "-c", i.composer+` "$@"`, "compose")
+	command.Args = append(command.Args, arguments...)
+	return command.CombinedOutput()
+}
+
+func need(t *testing.T) *installation {
+	t.Helper()
+	if installed == nil {
+		t.Skip("make test-chaos builds the executables and starts the project this suite fails")
+	}
+	return installed
+}
+
+func environment(settings map[string]string) []string {
+	listed := make([]string, 0, len(settings))
+	for name, value := range settings {
+		listed = append(listed, name+"="+value)
+	}
+	return listed
+}

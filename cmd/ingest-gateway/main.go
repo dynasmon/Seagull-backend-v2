@@ -47,49 +47,25 @@ func gateway(ctx context.Context) error {
 		return err
 	}
 
-	publisher, err := broker.NewPublisher(broker.Config{
-		Brokers:         settings.brokers,
-		Topic:           settings.topology.Events.Name,
-		MaxMessageBytes: settings.topology.Events.MaxMessageBytes,
-		ClientID:        settings.admissionRules.Gateway,
-		Security:        settings.security,
-	})
+	publisher, err := broker.NewPublisher(settings.admitting(settings.topology.Events, settings.admissionRules.Gateway))
 	if err != nil {
 		return err
 	}
 	defer publisher.Close()
 
-	assets, err := broker.NewInventory(broker.Config{
-		Brokers:         settings.brokers,
-		Topic:           settings.topology.Inventory.Name,
-		MaxMessageBytes: settings.topology.Inventory.MaxMessageBytes,
-		ClientID:        settings.inventoryRules.Gateway,
-		Security:        settings.security,
-	})
+	assets, err := broker.NewInventory(settings.admitting(settings.topology.Inventory, settings.inventoryRules.Gateway))
 	if err != nil {
 		return err
 	}
 	defer assets.Close()
 
-	reports, err := broker.NewStatus(broker.Config{
-		Brokers:         settings.brokers,
-		Topic:           settings.topology.Status.Name,
-		MaxMessageBytes: settings.topology.Status.MaxMessageBytes,
-		ClientID:        settings.statusRules.Gateway,
-		Security:        settings.security,
-	})
+	reports, err := broker.NewStatus(settings.admitting(settings.topology.Status, settings.statusRules.Gateway))
 	if err != nil {
 		return err
 	}
 	defer reports.Close()
 
-	findings, err := broker.NewAssessments(broker.Config{
-		Brokers:         settings.brokers,
-		Topic:           settings.topology.Assessments.Name,
-		MaxMessageBytes: settings.topology.Assessments.MaxMessageBytes,
-		ClientID:        settings.assessments.Gateway,
-		Security:        settings.security,
-	})
+	findings, err := broker.NewAssessments(settings.admitting(settings.topology.Assessments, settings.assessments.Gateway))
 	if err != nil {
 		return err
 	}

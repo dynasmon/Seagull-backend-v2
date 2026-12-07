@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type Registry struct {
 
 	mu       sync.Mutex
 	checks   map[string]Check
+	running  map[string]*run
 	draining bool
 	cached   Report
 	cachedAt time.Time
@@ -55,6 +57,7 @@ func New(ttl, checkTimeout time.Duration, options ...Option) *Registry {
 		checkTimeout: checkTimeout,
 		now:          time.Now,
 		checks:       map[string]Check{},
+		running:      map[string]*run{},
 	}
 	for _, option := range options {
 		option(registry)
@@ -66,6 +69,7 @@ func (r *Registry) Register(name string, check Check) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.checks[name] = check
+	delete(r.running, name)
 	r.cachedAt = time.Time{}
 }
 
@@ -102,12 +106,8 @@ func (r *Registry) evaluate(ctx context.Context) Report {
 
 	report := Report{Status: StatusOK, Components: make([]ComponentReport, 0, len(names))}
 	for _, name := range names {
-		check := r.checks[name]
 		started := r.now()
-
-		checkCtx, cancel := context.WithTimeout(ctx, r.checkTimeout)
-		err := check(checkCtx)
-		cancel()
+		err := r.ask(ctx, name)
 
 		component := ComponentReport{Name: name, Status: StatusOK, Latency: r.now().Sub(started)}
 		if err != nil {
@@ -118,4 +118,52 @@ func (r *Registry) evaluate(ctx context.Context) Report {
 		report.Components = append(report.Components, component)
 	}
 	return report
+}
+
+type run struct {
+	done chan struct{}
+	err  error
+}
+
+func (r *run) finished() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// A check is answered for within its budget even when it does not honour its
+// context, as a driver blocked in a handshake on a hung server does not: the
+// verdict stops waiting and calls it degraded, and the run it left is not started
+// again until it returns, so a hung dependency holds one goroutine per check
+// rather than one per probe.
+func (r *Registry) ask(ctx context.Context, name string) error {
+	pending, held := r.running[name]
+	if !held || pending.finished() {
+		pending = &run{done: make(chan struct{})}
+		r.running[name] = pending
+		check := r.checks[name]
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.checkTimeout)
+		go func() {
+			defer cancel()
+			defer close(pending.done)
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					pending.err = fmt.Errorf("the check panicked: %v", recovered)
+				}
+			}()
+			pending.err = check(checkCtx)
+		}()
+	}
+
+	budget := time.NewTimer(r.checkTimeout)
+	defer budget.Stop()
+	select {
+	case <-pending.done:
+		return pending.err
+	case <-budget.C:
+		return fmt.Errorf("no answer within %s", r.checkTimeout)
+	}
 }

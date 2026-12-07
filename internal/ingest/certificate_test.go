@@ -118,12 +118,12 @@ type gate struct {
 
 type hookedBackbone struct {
 	recordingBackbone
-	during func()
+	during func(context.Context)
 }
 
 func (h *hookedBackbone) PublishEvents(ctx context.Context, events []*eventv1.Event) error {
 	if h.during != nil {
-		h.during()
+		h.during(ctx)
 	}
 	return h.recordingBackbone.PublishEvents(ctx, events)
 }
@@ -282,7 +282,7 @@ func TestARequestInFlightWhenTheRenewalLandsCompletesAndClosesItsConnection(t *t
 		Revision: 6,
 	}})
 	opened := gated(t, roster, 16)
-	opened.events.during = func() { roster.bindings["web-01"] = renewedAt(gateClock, gateClock) }
+	opened.events.during = func(context.Context) { roster.bindings["web-01"] = renewedAt(gateClock, gateClock) }
 
 	answered := opened.ask(t, http.MethodPost, ingest.EventsPath, replacedLeaf.presentedBy("web-01"), freshEvents(t))
 	if answered.StatusCode != http.StatusOK || answered.Header.Get("Connection") != "close" {

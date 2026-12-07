@@ -119,7 +119,7 @@ services:
     <<: *hardening
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.44.3@sha256:4df95084ff95ba95fbe0c512f199b214a738f913fa9e23d2b5e379fffdfa62fc
+    image: clickhouse/clickhouse-server:26.8.51.4@sha256:476b94eb0e63dac096a6ae6857a57a4cce5745d638dab750e3bd57c42cc36c34
     restart: unless-stopped
     networks: [backbone]
     environment:

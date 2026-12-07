@@ -292,7 +292,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	publishCtx, cancel := context.WithTimeout(ctx, h.publishTimeout)
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.publishTimeout)
 	defer cancel()
 
 	carried, err := h.stream.admit(publishCtx, identity, tenant, payload)

@@ -9,6 +9,8 @@ OBSERVABILITY ?= .local/observability
 HOSTS ?= localhost,127.0.0.1
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_TEST := docker compose -f deploy/compose.yaml -f deploy/compose.test.yaml
+CHAOS ?= .local/chaos
+COMPOSE_CHAOS := docker compose -p seagull-chaos -f $(CURDIR)/deploy/compose.yaml -f $(CURDIR)/deploy/compose.chaos.yaml
 ALERT_RULES := $(sort $(filter-out %.test.yml prometheus.yml,$(notdir $(wildcard deploy/prometheus/*.yml))))
 ALERT_TESTS := $(sort $(notdir $(wildcard deploy/prometheus/*.test.yml)))
 STORE_COMPONENTS := event-writer detection-writer inventory-projector status-projector assessment-projector agent-finding-writer advisory-writer finding-writer vulnerability-matcher audit-writer query-api control-api
@@ -23,10 +25,12 @@ TEST_BROKERS ?= 127.0.0.1:19092
 TEST_EVENT_STORE ?= 127.0.0.1:19000
 TEST_ALERT_STORE ?= 127.0.0.1:15432
 TEST_SECURED_BROKERS ?= 127.0.0.1:19093
+CHAOS_BROKERS ?= 127.0.0.1:29092
+CHAOS_EVENT_STORE ?= 127.0.0.1:29000
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
+        test-load test-chaos test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -40,6 +44,7 @@ help:
 	@echo "test-race           run the same suites under the race detector"
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
+	@echo "test-chaos          build every component and fail the broker, the stores and the processes under load, on a project of its own"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -74,6 +79,7 @@ vet:
 	$(GO) vet ./...
 	$(GO) vet -tags integration ./tests/...
 	$(GO) vet -tags load ./tests/...
+	$(GO) vet -tags chaos ./tests/...
 
 mod-check:
 	$(GO) mod verify
@@ -112,6 +118,17 @@ test-load:
 	SEAGULL_TEST_BROKER_STOP="$(COMPOSE_TEST) stop redpanda" \
 	SEAGULL_TEST_BROKER_START="$(COMPOSE_TEST) start redpanda" \
 	  $(GO) test -tags load -count=1 -timeout 20m -v ./tests/load/...
+
+test-chaos:
+	$(MAKE) build DIST=$(CHAOS)/bin
+	$(COMPOSE_CHAOS) down --volumes --remove-orphans
+	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse
+	SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
+	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
+	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
+	SEAGULL_CHAOS_BROKERS=$(CHAOS_BROKERS) \
+	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
+	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...
 
 test-alerts:
 	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml

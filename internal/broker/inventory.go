@@ -28,7 +28,7 @@ type Inventory struct {
 }
 
 func NewInventory(config Config) (*Inventory, error) {
-	client, err := newProducerClient(config)
+	client, err := newAdmissionClient(config)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (i *Inventory) PublishInventory(ctx context.Context, records []*inventoryv1
 		})
 	}
 
-	if err := i.client.ProduceSync(ctx, written...).FirstErr(); err != nil {
+	if err := produceWithin(ctx, i.client, written...); err != nil {
 		return fmt.Errorf("publish to %s: %w", i.topic, err)
 	}
 	return nil

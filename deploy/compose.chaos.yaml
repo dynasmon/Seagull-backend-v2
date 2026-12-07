@@ -1,0 +1,30 @@
+# The chaos suite stops, kills, pauses and fills the broker and the stores it
+# runs the platform on, so `make test-chaos` runs them as a project of its own,
+# on ports of its own: a running stack and the integration suite keep theirs.
+# The backbone network is internal, so the ports are published from a second
+# one, as compose.test.yaml does.
+
+networks:
+  backbone-chaos: {}
+
+services:
+  redpanda:
+    command:
+      - redpanda
+      - start
+      - --node-id=0
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:29092
+    networks: [backbone, backbone-chaos]
+    ports:
+      - "127.0.0.1:29092:29092"
+
+  clickhouse:
+    networks: [backbone, backbone-chaos]
+    ports:
+      - "127.0.0.1:29000:9000"

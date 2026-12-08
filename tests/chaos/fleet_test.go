@@ -35,6 +35,7 @@ const (
 	transportRetry = time.Second
 	longestRetry   = 5 * time.Second
 	acknowledged   = "200"
+	markedUser     = "chaos-marked"
 )
 
 type outcome int
@@ -51,19 +52,23 @@ const (
 // can be counted.
 type fleet struct {
 	address  string
+	pace     time.Duration
 	agents   []*fleetAgent
 	draining atomic.Bool
+	holding  atomic.Bool
 	cancel   context.CancelFunc
 	done     sync.WaitGroup
 }
 
 type fleetAgent struct {
-	id     string
-	client *http.Client
+	id      string
+	client  *http.Client
+	resting atomic.Bool
 
 	mu       sync.Mutex
 	sent     []string
 	held     []string
+	kept     []keptBatch
 	answers  map[string]int
 	refused  map[string]map[string]bool
 	heldAt   time.Time
@@ -75,10 +80,18 @@ type fleetAgent struct {
 	slowest  string
 }
 
-func startFleet(t *testing.T, authority *devpki.Authority, address string, agents []string) *fleet {
+// The events of one batch an engine decides on: the one marked, and the last,
+// which is the twentieth failure from the batch's address.
+type keptBatch struct {
+	agent  string
+	marked string
+	last   string
+}
+
+func startFleet(t *testing.T, authority *devpki.Authority, address string, agents []string, pace time.Duration) *fleet {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	started := &fleet{address: address, cancel: cancel}
+	started := &fleet{address: address, pace: pace, cancel: cancel}
 	for _, id := range agents {
 		started.agents = append(started.agents, &fleetAgent{
 			id:      id,
@@ -128,20 +141,25 @@ func (a *fleetAgent) run(ctx context.Context, f *fleet) {
 	defer f.done.Done()
 	var batch *ingestv1.EventBatch
 	for {
-		if batch == nil {
-			if f.draining.Load() {
+		wait := f.pace
+		switch {
+		case batch == nil && f.draining.Load():
+			return
+		case batch == nil && f.holding.Load():
+			a.resting.Store(true)
+		default:
+			a.resting.Store(false)
+			if batch == nil {
+				batch = a.compose()
+			}
+			switch result, retry := a.send(ctx, f.address, batch); result {
+			case held:
+				batch = nil
+			case again:
+				wait = retry
+			case broken:
 				return
 			}
-			batch = a.compose()
-		}
-		wait := batchPace
-		switch result, retry := a.send(ctx, f.address, batch); result {
-		case held:
-			batch = nil
-		case again:
-			wait = retry
-		case broken:
-			return
 		}
 		select {
 		case <-ctx.Done():
@@ -155,12 +173,17 @@ func (a *fleetAgent) compose() *ingestv1.EventBatch {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.batches++
+	address := fmt.Sprintf("198.18.%d.%d", a.batches/256%256, a.batches%256)
 	events := make([]*eventv1.Event, 0, eventsPerBatch)
-	for range eventsPerBatch {
+	for n := range eventsPerBatch {
 		a.sequence++
 		id := fmt.Sprintf("%s-e%07d", a.id, a.sequence)
+		user := "root"
+		if n == 0 {
+			user = markedUser
+		}
 		events = append(events, fixtures.SSHAuthentication{
-			EventID: id, AgentID: a.id, Hostname: a.id, Sequence: uint64(a.sequence),
+			EventID: id, AgentID: a.id, Hostname: a.id, Sequence: uint64(a.sequence), SourceIP: address, Username: user,
 		}.Event())
 		a.sent = append(a.sent, id)
 	}
@@ -233,6 +256,8 @@ func (a *fleetAgent) keep(batch *ingestv1.EventBatch) {
 	for _, carried := range batch.GetEvents() {
 		a.held = append(a.held, carried.GetEventId())
 	}
+	carried := batch.GetEvents()
+	a.kept = append(a.kept, keptBatch{agent: a.id, marked: carried[0].GetEventId(), last: carried[len(carried)-1].GetEventId()})
 	a.heldAt = time.Now()
 	a.pending = ""
 }
@@ -338,6 +363,44 @@ func (f *fleet) finish(t *testing.T, within time.Duration) {
 	if err := f.failures(); err != nil {
 		t.Fatalf("an agent was answered what no agent should be: %v", err)
 	}
+}
+
+func (f *fleet) hold(t *testing.T, within time.Duration) {
+	t.Helper()
+	f.holding.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	rested := awaitCondition(ctx, 50*time.Millisecond, func() bool {
+		for _, member := range f.agents {
+			if !member.resting.Load() {
+				return f.failures() != nil
+			}
+		}
+		return true
+	})
+	if err := f.failures(); err != nil {
+		t.Fatalf("an agent was answered what no agent should be: %v", err)
+	}
+	if !rested {
+		t.Fatalf("batches %v were still not acknowledged %s after the fleet was held; answers: %v", f.pending(), within, f.answers())
+	}
+}
+
+func (f *fleet) release() {
+	f.holding.Store(false)
+	for _, member := range f.agents {
+		member.resting.Store(false)
+	}
+}
+
+func (f *fleet) keptBatches() []keptBatch {
+	var kept []keptBatch
+	for _, member := range f.agents {
+		member.mu.Lock()
+		kept = append(kept, member.kept...)
+		member.mu.Unlock()
+	}
+	return kept
 }
 
 func (f *fleet) pending() []string {

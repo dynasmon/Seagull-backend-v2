@@ -4,6 +4,8 @@ package chaos_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -11,7 +13,9 @@ import (
 
 	chgo "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/agent"
@@ -23,6 +27,9 @@ import (
 const (
 	storeDatabase      = "seagull"
 	storeAdministrator = "seagull"
+	alertDatabase      = "seagull"
+	alertUser          = "seagull"
+	alertPassword      = "seagull"
 	tenant             = "chaos"
 )
 
@@ -41,6 +48,16 @@ func (i *installation) backbone() map[string]string {
 	}
 }
 
+func (i *installation) alertStore() map[string]string {
+	return map[string]string{
+		"SEAGULL_ALERT_STORE_ADDRESS":  i.alerts,
+		"SEAGULL_ALERT_STORE_DATABASE": alertDatabase,
+		"SEAGULL_ALERT_STORE_USER":     alertUser,
+		"SEAGULL_ALERT_STORE_PASSWORD": alertPassword,
+		"SEAGULL_ALERT_STORE_SSLMODE":  "disable",
+	}
+}
+
 func (i *installation) withBackbone(settings map[string]string) map[string]string {
 	merged := i.backbone()
 	maps.Copy(merged, settings)
@@ -48,13 +65,59 @@ func (i *installation) withBackbone(settings map[string]string) map[string]strin
 }
 
 func (i *installation) declared() (broker.Topology, error) {
-	settings := i.backbone()
+	return topologyOf(i.backbone())
+}
+
+func topologyOf(settings map[string]string) (broker.Topology, error) {
 	parser := config.New(func(name string) (string, bool) {
 		value, ok := settings[name]
 		return value, ok
 	})
 	topology := broker.LoadTopology(parser)
 	return topology, parser.Err()
+}
+
+// A scenario of the detection path reads and writes topics named for it,
+// declared by the platform's own migrator, so a group's position, a read back
+// and a lag are that scenario's alone however the scenarios before it ended.
+// They are deleted when it ends: a broker holds as many partitions as its file
+// descriptors allow, and every scenario would otherwise keep ten of them.
+func (i *installation) scenarioBackbone(t *testing.T, scenario string) (map[string]string, broker.Topology) {
+	t.Helper()
+	named := fmt.Sprintf("chaos.%s.%s.", i.run, scenario)
+	settings := i.withBackbone(map[string]string{
+		"SEAGULL_BACKBONE_EVENTS_TOPIC":     named + "events",
+		"SEAGULL_BACKBONE_DETECTIONS_TOPIC": named + "detections",
+	})
+	topology, err := topologyOf(settings)
+	if err != nil {
+		t.Fatalf("declare the topics of %s: %v", scenario, err)
+	}
+	admin := kadm.NewClient(i.client(t))
+	t.Cleanup(func() { dropTopics(t, admin, topology.Events.Name, topology.Detections.Name) })
+	if err := i.migrate("backbone-migrator", named+"backbone-migrator", settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.writesThrough(topology.Events.Name); err != nil {
+		t.Fatal(err)
+	}
+	return settings, topology
+}
+
+func dropTopics(t *testing.T, admin *kadm.Client, topics ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	deleted, err := admin.DeleteTopics(ctx, topics...)
+	if err != nil {
+		t.Errorf("delete the topics %v: %v", topics, err)
+		return
+	}
+	for _, topic := range deleted.Sorted() {
+		if topic.Err != nil && !errors.Is(topic.Err, kerr.UnknownTopicOrPartition) {
+			t.Errorf("delete %s: %v", topic.Topic, topic.Err)
+		}
+	}
 }
 
 func (i *installation) compose(t *testing.T, arguments ...string) {
@@ -123,6 +186,18 @@ func (i *installation) admit(t *testing.T, agents []string) {
 			t.Fatalf("admit %s: %v", id, err)
 		}
 	}
+}
+
+func (i *installation) alertInspector(t *testing.T) *pgx.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connection, err := pgx.Connect(ctx, fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", alertUser, alertPassword, i.alerts, alertDatabase))
+	if err != nil {
+		t.Fatalf("connect to the alert store: %v", err)
+	}
+	t.Cleanup(func() { _ = connection.Close(context.Background()) })
+	return connection
 }
 
 func (i *installation) inspector(t *testing.T) driver.Conn {

@@ -182,7 +182,9 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 		}),
 		kgo.OnPartitionsRevoked(func(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
 			consumer.gave(revoked)
-			consumer.metrics.forget(revoked)
+		}),
+		kgo.OnPartitionsLost(func(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
+			consumer.lost(lost)
 		}),
 	}, secured...)...)
 	if err != nil {
@@ -311,17 +313,23 @@ func collect(fetches kgo.Fetches) []Record {
 	return records
 }
 
-// Fetch errors are counted while franz-go performs its own retries.
+// Fetch errors are counted while franz-go performs its own retries. The end of
+// a group session reaches the poll as a fetch of no topic, and is not one: the
+// group's own hook has heard why it ended, and the partitions it took are
+// counted as lost when they are handed back.
 func (c *Consumer) report(fetches kgo.Fetches) {
 	committed := c.client.CommittedOffsets()
 	fetches.EachError(func(topic string, partition int32, err error) {
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) || sessionEnded(err) {
 			return
 		}
 		c.denials.observe(err)
 		c.metrics.fetchFailed(topic, partition)
 	})
 	fetches.EachPartition(func(partition kgo.FetchTopicPartition) {
+		if sessionEnded(partition.Err) {
+			return
+		}
 		next := int64(-1)
 		if partitions := committed[partition.Topic]; partitions != nil {
 			if position, exists := partitions[partition.Partition]; exists {
@@ -333,6 +341,11 @@ func (c *Consumer) report(fetches kgo.Fetches) {
 		}
 		c.metrics.observe(partition, next)
 	})
+}
+
+func sessionEnded(err error) bool {
+	var ended *kgo.ErrGroupSession
+	return errors.As(err, &ended)
 }
 
 func (c *Consumer) monitorLag(ctx context.Context) {

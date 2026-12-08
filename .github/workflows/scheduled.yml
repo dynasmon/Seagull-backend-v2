@@ -59,7 +59,7 @@ jobs:
         run: make scan-infrastructure
 
   chaos:
-    name: what the platform keeps when its broker, its store and its processes fail
+    name: what the platform keeps when its broker, its stores and its processes fail
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -73,12 +73,12 @@ jobs:
       - name: pull the broker and store images
         run: |
           attempt=1
-          until docker compose -f deploy/compose.yaml -f deploy/compose.chaos.yaml pull --quiet redpanda clickhouse; do
+          until docker compose -f deploy/compose.yaml -f deploy/compose.chaos.yaml pull --quiet redpanda clickhouse postgres; do
             [ "$attempt" -lt 5 ] || exit 1
             sleep "$((attempt * 15))"
             attempt="$((attempt + 1))"
           done
-      - name: fail the broker, the store and the writers under load and count every event by identity
+      - name: fail the broker, the stores and the readers under load and count every event, detection and alert by identity
         run: make test-chaos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()

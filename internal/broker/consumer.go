@@ -112,6 +112,7 @@ type Consumer struct {
 
 	mu        sync.Mutex
 	assigned  map[string]map[int32]struct{}
+	groupAt   map[string]map[int32]int64
 	refusal   error
 	interrupt context.CancelFunc
 }

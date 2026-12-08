@@ -112,6 +112,7 @@ type Consumer struct {
 
 	mu        sync.Mutex
 	assigned  map[string]map[int32]struct{}
+	groupAt   map[string]map[int32]int64
 	refusal   error
 	interrupt context.CancelFunc
 }
@@ -259,13 +260,36 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 // past what it finished. Cancelling the commit with the rest of the process
 // would replay work that was already decided on every deployment.
 func (c *Consumer) commit(ctx context.Context) error {
-	err := c.client.CommitUncommittedOffsets(ctx)
+	err := c.commitAhead(ctx)
 	if err == nil || ctx.Err() == nil {
 		return err
 	}
 	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitOnStopBudget)
 	defer cancel()
-	return c.client.CommitUncommittedOffsets(stopping)
+	return c.commitAhead(stopping)
+}
+
+func (c *Consumer) commitAhead(ctx context.Context) error {
+	ahead := c.ahead(c.client.UncommittedOffsets())
+	if len(ahead) == 0 {
+		return nil
+	}
+	var failure error
+	c.client.CommitOffsetsSync(ctx, ahead, func(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, answer *kmsg.OffsetCommitResponse, err error) {
+		if err != nil {
+			failure = err
+			return
+		}
+		for _, topic := range answer.Topics {
+			for _, partition := range topic.Partitions {
+				if refused := kerr.ErrorForCode(partition.ErrorCode); refused != nil {
+					failure = refused
+					return
+				}
+			}
+		}
+	})
+	return failure
 }
 
 func collect(fetches kgo.Fetches) []Record {
@@ -303,6 +327,9 @@ func (c *Consumer) report(fetches kgo.Fetches) {
 			if position, exists := partitions[partition.Partition]; exists {
 				next = position.Offset
 			}
+		}
+		if position, found := c.groupPosition(partition.Topic, partition.Partition); found {
+			next = max(next, position)
 		}
 		c.metrics.observe(partition, next)
 	})

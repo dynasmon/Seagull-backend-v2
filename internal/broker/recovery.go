@@ -26,7 +26,11 @@ type Recovery func(held int32) (time.Duration, error)
 // detection is named by the rule and the events it was decided from. The window
 // is measured back from the last record each partition committed and never from
 // the clock: a reader stopped or behind for longer than the window was still in
-// the middle of one, and a window the topic no longer holds is reported.
+// the middle of one, and a window the topic no longer holds is reported. The
+// group keeps the position it held until the read back passes it: the client
+// treats a position moved here as no commit at all and would commit wherever the
+// read back had reached, so a reader stopped there would be put back one more
+// window at its next assignment, and its metrics would time what it re-read.
 func (c *Consumer) rebuild(ctx context.Context, offsets map[string]map[int32]kgo.Offset) (map[string]map[int32]kgo.Offset, error) {
 	if c.recovery == nil {
 		return offsets, nil
@@ -111,8 +115,44 @@ func (c *Consumer) rewind(ctx context.Context, topic string, offsets map[string]
 		}
 		rebuilt[topic][partition] = kgo.NewOffset().At(earliest.Offset).WithEpoch(-1)
 		c.metrics.rebuilt(topic, position-earliest.Offset)
+		c.readBack(topic, partition, position)
 	}
 	return rebuilt, nil
+}
+
+func (c *Consumer) readBack(topic string, partition int32, position int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.groupAt == nil {
+		c.groupAt = make(map[string]map[int32]int64, len(c.topics))
+	}
+	if c.groupAt[topic] == nil {
+		c.groupAt[topic] = make(map[int32]int64)
+	}
+	c.groupAt[topic][partition] = position
+}
+
+func (c *Consumer) groupPosition(topic string, partition int32) (int64, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	position, found := c.groupAt[topic][partition]
+	return position, found
+}
+
+func (c *Consumer) ahead(uncommitted map[string]map[int32]kgo.EpochOffset) map[string]map[int32]kgo.EpochOffset {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for topic, partitions := range uncommitted {
+		for partition, head := range partitions {
+			if position, found := c.groupAt[topic][partition]; found && head.Offset < position {
+				delete(partitions, partition)
+			}
+		}
+		if len(partitions) == 0 {
+			delete(uncommitted, topic)
+		}
+	}
+	return uncommitted
 }
 
 func (c *Consumer) cut(topic string, partition int32, position int64, reason string) {
@@ -133,6 +173,7 @@ func (c *Consumer) took(assigned map[string][]int32) {
 		}
 		for _, partition := range assigned[topic] {
 			c.assigned[topic][partition] = struct{}{}
+			delete(c.groupAt[topic], partition)
 		}
 	}
 	held := c.heldLocked()

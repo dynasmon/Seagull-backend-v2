@@ -27,6 +27,7 @@ TEST_ALERT_STORE ?= 127.0.0.1:15432
 TEST_SECURED_BROKERS ?= 127.0.0.1:19093
 CHAOS_BROKERS ?= 127.0.0.1:29092
 CHAOS_EVENT_STORE ?= 127.0.0.1:29000
+CHAOS_ALERT_STORE ?= 127.0.0.1:25432
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
@@ -122,12 +123,13 @@ test-load:
 test-chaos:
 	$(MAKE) build DIST=$(CHAOS)/bin
 	$(COMPOSE_CHAOS) down --volumes --remove-orphans
-	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse
+	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
 	SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
 	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
 	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
 	SEAGULL_CHAOS_BROKERS=$(CHAOS_BROKERS) \
 	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
+	SEAGULL_CHAOS_ALERT_STORE=$(CHAOS_ALERT_STORE) \
 	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...
 
 test-alerts:

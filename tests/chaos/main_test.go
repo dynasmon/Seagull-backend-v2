@@ -32,6 +32,7 @@ type installation struct {
 	composer   string
 	brokers    string
 	store      string
+	alerts     string
 	material   string
 	principals string
 	run        string
@@ -52,7 +53,7 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) (int, error) {
 	settings := map[string]string{}
-	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE"} {
+	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE", "ALERT_STORE"} {
 		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_CHAOS_" + name))
 		if settings[name] == "" {
 			return m.Run(), nil
@@ -74,6 +75,7 @@ func run(m *testing.M) (int, error) {
 		composer:   settings["COMPOSE"],
 		brokers:    settings["BROKERS"],
 		store:      settings["EVENT_STORE"],
+		alerts:     settings["ALERT_STORE"],
 		material:   material,
 		principals: filepath.Join(material, "store-principals"),
 		run:        hex.EncodeToString(token),
@@ -132,21 +134,24 @@ func (i *installation) prepare() error {
 	if said, err := i.composeOutput("exec", "-T", "redpanda", "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
 		return fmt.Errorf("turn the broker's write caching off: %w\n%s", err, said)
 	}
-	if err := i.migrate("backbone-migrator", i.backbone()); err != nil {
+	if err := i.migrate("backbone-migrator", "backbone-migrator", i.backbone()); err != nil {
 		return err
 	}
-	if err := i.writesThrough(); err != nil {
+	if err := i.writesThrough(i.topics.Events.Name); err != nil {
 		return err
 	}
-	return i.migrate("store-migrator", map[string]string{
+	if err := i.migrate("store-migrator", "store-migrator", map[string]string{
 		"SEAGULL_EVENT_STORE_ADDRESS":  i.store,
 		"SEAGULL_EVENT_STORE_DATABASE": storeDatabase,
 		"SEAGULL_EVENT_STORE_TLS":      "false",
 		"SEAGULL_STORE_PRINCIPALS_DIR": i.principals,
-	})
+	}); err != nil {
+		return err
+	}
+	return i.migrate("control-migrator", "control-migrator", i.alertStore())
 }
 
-func (i *installation) writesThrough() error {
+func (i *installation) writesThrough(topic string) error {
 	client, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(i.brokers, ",")...))
 	if err != nil {
 		return err
@@ -155,29 +160,29 @@ func (i *installation) writesThrough() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	described, err := kadm.NewClient(client).DescribeTopicConfigs(ctx, i.topics.Events.Name)
+	described, err := kadm.NewClient(client).DescribeTopicConfigs(ctx, topic)
 	if err != nil {
-		return fmt.Errorf("describe %s: %w", i.topics.Events.Name, err)
+		return fmt.Errorf("describe %s: %w", topic, err)
 	}
-	held, err := described.On(i.topics.Events.Name, nil)
+	held, err := described.On(topic, nil)
 	if err != nil {
-		return fmt.Errorf("describe %s: %w", i.topics.Events.Name, err)
+		return fmt.Errorf("describe %s: %w", topic, err)
 	}
 	for _, entry := range held.Configs {
 		if entry.Key == "write.caching" && entry.MaybeValue() == "false" {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s does not have write.caching off, so the broker would acknowledge from memory", i.topics.Events.Name)
+	return fmt.Errorf("%s does not have write.caching off, so the broker would acknowledge from memory", topic)
 }
 
-func (i *installation) migrate(job string, settings map[string]string) error {
+func (i *installation) migrate(job, name string, settings map[string]string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	command := exec.CommandContext(ctx, filepath.Join(i.binaries, job))
 	command.Env = environment(settings)
 	said, err := command.CombinedOutput()
-	if writeErr := os.WriteFile(filepath.Join(i.logs, job+".log"), said, 0o600); writeErr != nil {
+	if writeErr := os.WriteFile(filepath.Join(i.logs, name+".log"), said, 0o600); writeErr != nil {
 		err = errors.Join(err, writeErr)
 	}
 	if err != nil {

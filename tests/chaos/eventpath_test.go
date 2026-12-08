@@ -55,13 +55,7 @@ func startEventPath(t *testing.T, scenario string) *eventPath {
 	i.admit(t, agents)
 
 	address := freeAddress(t)
-	path.gateway = i.launch(t, "ingest-gateway", i.withBackbone(map[string]string{
-		"SEAGULL_GATEWAY_ADDRESS":         address,
-		"SEAGULL_GATEWAY_TLS_CERT":        filepath.Join(i.material, "gateway.pem"),
-		"SEAGULL_GATEWAY_TLS_KEY":         filepath.Join(i.material, "gateway-key.pem"),
-		"SEAGULL_GATEWAY_AGENT_CA":        filepath.Join(i.material, "agent-ca.pem"),
-		"SEAGULL_GATEWAY_PUBLISH_TIMEOUT": publishBudget.String(),
-	}))
+	path.gateway = i.launchGateway(t, address, i.backbone())
 	path.writer = i.launch(t, "event-writer", i.withBackbone(map[string]string{
 		"SEAGULL_EVENT_STORE_ADDRESS":       i.store,
 		"SEAGULL_EVENT_STORE_DATABASE":      storeDatabase,
@@ -71,13 +65,26 @@ func startEventPath(t *testing.T, scenario string) *eventPath {
 	path.gateway.awaitReady(t, time.Minute)
 	path.writer.awaitReady(t, time.Minute)
 
-	path.fleet = startFleet(t, i.authority, "https://"+address, agents)
+	path.fleet = startFleet(t, i.authority, "https://"+address, agents, batchPace)
 	path.fleet.awaitProgress(t, steadyEvents, time.Minute)
 	return path
 }
 
-func (p *eventPath) heal(t *testing.T, arguments ...string) {
-	t.Cleanup(func() { _, _ = p.composeOutput(arguments...) })
+func (i *installation) launchGateway(t *testing.T, address string, backbone map[string]string) *process {
+	t.Helper()
+	settings := maps.Clone(backbone)
+	maps.Copy(settings, map[string]string{
+		"SEAGULL_GATEWAY_ADDRESS":         address,
+		"SEAGULL_GATEWAY_TLS_CERT":        filepath.Join(i.material, "gateway.pem"),
+		"SEAGULL_GATEWAY_TLS_KEY":         filepath.Join(i.material, "gateway-key.pem"),
+		"SEAGULL_GATEWAY_AGENT_CA":        filepath.Join(i.material, "agent-ca.pem"),
+		"SEAGULL_GATEWAY_PUBLISH_TIMEOUT": publishBudget.String(),
+	})
+	return i.launch(t, "ingest-gateway", settings)
+}
+
+func (i *installation) heal(t *testing.T, arguments ...string) {
+	t.Cleanup(func() { _, _ = i.composeOutput(arguments...) })
 }
 
 func (p *eventPath) account(t *testing.T) {
@@ -147,7 +154,7 @@ func TestEventsWaitOnTheBackboneWhileTheStoreIsStopped(t *testing.T) {
 	stopped := time.Now()
 	path.compose(t, "stop", "clickhouse")
 	path.heal(t, "start", "clickhouse")
-	poison := path.poison(t, 5)
+	poison := path.poison(t, path.topics.Events.Name, path.fleet.ids(), 5)
 	path.storeOutageIsSaid(t, stopped, time.Minute)
 	time.Sleep(time.Until(stopped.Add(shortOutage)))
 	path.compose(t, "start", "clickhouse")
@@ -287,19 +294,18 @@ type position struct {
 	offset    int64
 }
 
-// Records the gateway would never publish, put where a writer reads events and
-// keyed by the fleet's agents so events follow them in their partitions.
-func (p *eventPath) poison(t *testing.T, count int) []position {
+// Records no producer of the platform would publish, keyed by the fleet's agents
+// so the records around them follow them in their partitions.
+func (i *installation) poison(t *testing.T, topic string, keys []string, count int) []position {
 	t.Helper()
-	producer := p.client(t)
+	producer := i.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	agents := p.fleet.ids()
 	placed := make([]position, 0, count)
 	for n := range count {
-		record := &kgo.Record{Topic: p.topics.Events.Name, Key: []byte(agents[n%len(agents)]), Value: []byte{0xff, 0xff, 0xff, 0xff}}
+		record := &kgo.Record{Topic: topic, Key: []byte(keys[n%len(keys)]), Value: []byte{0xff, 0xff, 0xff, 0xff}}
 		if err := producer.ProduceSync(ctx, record).FirstErr(); err != nil {
-			t.Fatalf("publish a record no writer can decode: %v", err)
+			t.Fatalf("publish a record nothing can decode to %s: %v", topic, err)
 		}
 		placed = append(placed, position{partition: record.Partition, offset: record.Offset})
 	}

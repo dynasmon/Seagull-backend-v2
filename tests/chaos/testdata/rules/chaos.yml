@@ -1,0 +1,79 @@
+schema_version: 1
+
+# The rules the chaos suite's engines run. Each agent of its fleet sends every
+# batch from an address no other batch of that agent uses, and marks one event
+# of it, so an engine that never stopped decides exactly one detection of each
+# rule per batch: what the suite counts after a failure is that and nothing else.
+# A batch is counted under a key of its own, so the window is short: one engine
+# holding the whole fleet keeps a tenth of the keys a rule is allowed by default.
+rules:
+  - id: chaos.marked_failure
+    revision: 1
+    name: Marked failed SSH password
+    description: >-
+      A password authentication over SSH failed for the account the chaos
+      fleet marks one event of every batch with.
+    class: authentication
+    severity: medium
+    status: active
+    match:
+      all:
+        - field: authentication.outcome
+          equals: failure
+        - field: authentication.user.name
+          equals: chaos-marked
+    tests:
+      - name: the marked failure
+        expect: match
+        severity: medium
+        evidence:
+          - authentication.outcome
+          - authentication.user.name
+        event:
+          authentication.outcome: failure
+          authentication.user.name: chaos-marked
+
+      - name: a failure for any other account
+        expect: no_match
+        event:
+          authentication.outcome: failure
+          authentication.user.name: root
+
+  - id: chaos.batch_of_failures
+    revision: 1
+    name: A batch of failed SSH passwords from one address
+    description: >-
+      Twenty password authentications over SSH failed for one source address
+      against one agent inside ten seconds, which the chaos fleet sends as one
+      batch.
+    class: authentication
+    severity: high
+    status: active
+    count:
+      at_least: 20
+      within: 10s
+      group_by: [authentication.network.source.ip, origin.agent_id]
+    match:
+      all:
+        - field: authentication.outcome
+          equals: failure
+        - field: authentication.service.protocol
+          equals: ssh
+    tests:
+      - name: a failed password over ssh is counted
+        expect: match
+        severity: high
+        evidence:
+          - authentication.outcome
+          - authentication.service.protocol
+        event:
+          authentication.outcome: failure
+          authentication.service.protocol: ssh
+          authentication.network.source.ip: 198.18.0.1
+
+      - name: a password that was accepted is not
+        expect: no_match
+        event:
+          authentication.outcome: success
+          authentication.service.protocol: ssh
+          authentication.network.source.ip: 198.18.0.1

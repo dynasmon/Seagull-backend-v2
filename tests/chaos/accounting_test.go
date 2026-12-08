@@ -152,17 +152,9 @@ func (i *installation) stored(t *testing.T, prefix string) (map[string]uint64, u
 // says so itself: its lag in records is zero.
 func (i *installation) settle(t *testing.T, writer *process, within time.Duration) {
 	t.Helper()
-	admin := kadm.NewClient(i.client(t))
+	i.caughtUp(t, writerGroup, i.topics.Events.Name, within)
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	behind := ""
-	caughtUp := awaitCondition(ctx, time.Second, func() bool {
-		behind = i.behind(ctx, admin)
-		return behind == ""
-	})
-	if !caughtUp {
-		t.Fatalf("the event writer had not committed the end of %s within %s: %s", i.topics.Events.Name, within, behind)
-	}
 	var lag float64
 	var failure error
 	said := awaitCondition(ctx, time.Second, func() bool {
@@ -174,15 +166,29 @@ func (i *installation) settle(t *testing.T, writer *process, within time.Duratio
 	}
 }
 
-func (i *installation) behind(ctx context.Context, admin *kadm.Client) string {
-	topic := i.topics.Events.Name
+func (i *installation) caughtUp(t *testing.T, group, topic string, within time.Duration) {
+	t.Helper()
+	admin := kadm.NewClient(i.client(t))
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	behind := ""
+	settled := awaitCondition(ctx, time.Second, func() bool {
+		behind = i.behind(ctx, admin, group, topic)
+		return behind == ""
+	})
+	if !settled {
+		t.Fatalf("group %s had not committed the end of %s within %s: %s", group, topic, within, behind)
+	}
+}
+
+func (i *installation) behind(ctx context.Context, admin *kadm.Client, group, topic string) string {
 	asked, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ends, err := admin.ListEndOffsets(asked, topic)
 	if err != nil {
 		return err.Error()
 	}
-	committed, err := i.committed(asked, admin)
+	committed, err := i.positions(asked, admin, group, topic)
 	if err != nil {
 		return err.Error()
 	}
@@ -201,8 +207,11 @@ func (i *installation) behind(ctx context.Context, admin *kadm.Client) string {
 }
 
 func (i *installation) committed(ctx context.Context, admin *kadm.Client) (map[int32]int64, error) {
-	topic := i.topics.Events.Name
-	fetched, err := admin.FetchOffsets(ctx, writerGroup)
+	return i.positions(ctx, admin, writerGroup, i.topics.Events.Name)
+}
+
+func (i *installation) positions(ctx context.Context, admin *kadm.Client, group, topic string) (map[int32]int64, error) {
+	fetched, err := admin.FetchOffsets(ctx, group)
 	if err != nil {
 		return nil, err
 	}

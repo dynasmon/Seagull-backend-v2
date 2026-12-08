@@ -50,17 +50,22 @@ type process struct {
 
 func (i *installation) launch(t *testing.T, component string, settings map[string]string) *process {
 	t.Helper()
+	return i.launchAs(t, component, component, settings)
+}
+
+func (i *installation) launchAs(t *testing.T, name, component string, settings map[string]string) *process {
+	t.Helper()
 	settings = maps.Clone(settings)
 	settings["SEAGULL_OPS_ADDRESS"] = freeAddress(t)
 	settings["SEAGULL_LOG_FORMAT"] = "json"
 
-	name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	file, err := os.Create(filepath.Join(i.logs, name+"."+component+".log"))
+	scenario := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
+	file, err := os.Create(filepath.Join(i.logs, scenario+"."+name+".log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := &process{
-		name:   component,
+		name:   name,
 		binary: filepath.Join(i.binaries, component),
 		env:    environment(settings),
 		ops:    settings["SEAGULL_OPS_ADDRESS"],
@@ -221,32 +226,47 @@ func (p *process) metric(t *testing.T, series string, labels map[string]string) 
 // The sum of every sample of a series whose labels include the ones asked for,
 // read from the text exposition the process serves on its operational listener.
 func (p *process) read(series string, labels map[string]string) (float64, error) {
-	status, body, err := p.get("/metrics")
+	found, err := p.samples(series)
 	if err != nil {
 		return 0, err
 	}
-	if status != http.StatusOK {
-		return 0, fmt.Errorf("the metrics were answered %d", status)
-	}
 	total := 0.0
+	for _, held := range found {
+		matches := true
+		for key, wanted := range labels {
+			matches = matches && held.labels[key] == wanted
+		}
+		if matches {
+			total += held.value
+		}
+	}
+	return total, nil
+}
+
+type metricSample struct {
+	labels map[string]string
+	value  float64
+}
+
+func (p *process) samples(series string) ([]metricSample, error) {
+	status, body, err := p.get("/metrics")
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("the metrics were answered %d", status)
+	}
+	var found []metricSample
 	for line := range strings.Lines(string(body)) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		name, held, value, ok := sample(line)
-		if !ok || name != series {
-			continue
-		}
-		matches := true
-		for key, wanted := range labels {
-			matches = matches && held[key] == wanted
-		}
-		if matches {
-			total += value
+		if name, labels, value, ok := sample(line); ok && name == series {
+			found = append(found, metricSample{labels: labels, value: value})
 		}
 	}
-	return total, nil
+	return found, nil
 }
 
 func sample(line string) (string, map[string]string, float64, bool) {

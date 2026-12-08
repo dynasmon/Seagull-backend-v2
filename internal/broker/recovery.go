@@ -186,18 +186,23 @@ func (c *Consumer) took(assigned map[string][]int32) {
 	c.owned(held)
 }
 
-func (c *Consumer) gave(revoked map[string][]int32) {
+func (c *Consumer) gave(revoked map[string][]int32) { c.handBack(revoked, "revoked") }
+
+func (c *Consumer) lost(lost map[string][]int32) { c.handBack(lost, "lost") }
+
+func (c *Consumer) handBack(partitions map[string][]int32, movement string) {
 	c.mu.Lock()
 	for _, topic := range c.topics {
-		for _, partition := range revoked[topic] {
+		for _, partition := range partitions[topic] {
 			delete(c.assigned[topic], partition)
 		}
 	}
 	held := c.heldLocked()
 	c.mu.Unlock()
 
+	c.metrics.forget(partitions)
 	for _, topic := range c.topics {
-		c.metrics.moved(topic, "revoked", len(revoked[topic]))
+		c.metrics.moved(topic, movement, len(partitions[topic]))
 		c.metrics.holding(topic, int(held[topic]))
 	}
 	c.answerable(held[c.topics[0]])

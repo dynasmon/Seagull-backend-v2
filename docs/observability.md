@@ -58,7 +58,7 @@ refused whatever this table says: that belongs in the record and in the log line
 | `log` | the five logs the fleet judge reads |
 | `method` | the method each route is registered for, and `HEAD` beside `GET`: a request with any other is answered by the router before it is counted |
 | `modified` | whether the binary was built from a modified tree |
-| `movement` | whether a partition was assigned to the reader or revoked from it |
+| `movement` | whether a partition was assigned to the reader, revoked from it, or lost with the reader's group session |
 | `outcome` | the outcomes the counting package names, a handful for each metric |
 | `owner` | the owners of the stores the matcher waits for |
 | `part` | the key parts the estate's alerting file names, each one the contract declares ([ADR 35](decisions/0035-an-alert-key-names-a-field-the-contract-declares.md)) |

@@ -20,6 +20,7 @@ const (
 	lagRefreshInterval = 5 * time.Second
 	lagRefreshTimeout  = 2 * time.Second
 	commitOnStopBudget = 5 * time.Second
+	leaveBudget        = 5 * time.Second
 )
 
 type endOffsetReader interface {
@@ -107,6 +108,7 @@ type Consumer struct {
 	recovery        Recovery
 	ownership       Ownership
 	lastRecordTimes func(ctx context.Context, positions map[int32]int64) (map[int32]time.Time, error)
+	leave           func(ctx context.Context) error
 	logger          *slog.Logger
 	denials         *Denials
 
@@ -192,6 +194,7 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 	}
 
 	consumer.client = client
+	consumer.leave = client.LeaveGroupContext
 	consumer.endOffsets = offsetLister{Client: kadm.NewClient(client), client: client}
 	for _, topic := range topics {
 		consumer.metrics.reading(topic)
@@ -401,4 +404,9 @@ func (c *Consumer) Ping(ctx context.Context) error {
 	return nil
 }
 
-func (c *Consumer) Close() { c.client.Close() }
+func (c *Consumer) Close() {
+	leaving, cancel := context.WithTimeout(context.Background(), leaveBudget)
+	defer cancel()
+	_ = c.leave(leaving)
+	c.client.Close()
+}

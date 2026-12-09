@@ -265,6 +265,34 @@ func TestAReaderExportsWhatItFetchesAndHowLongItTookAtZeroForEveryTopicItReads(t
 	}
 }
 
+func TestAReaderSaysItHoldsNoPartitionOfATopicBeforeTheGroupHandsItOne(t *testing.T) {
+	registry := platformmetrics.New("test")
+	topics := []string{"security.events.raw", "security.detections"}
+	consumer, err := NewConsumer(ConsumerConfig{
+		Brokers:      []string{"127.0.0.1:1"},
+		Topics:       topics,
+		Group:        "test",
+		MaxRecords:   1,
+		FetchMaxWait: time.Second,
+		Metrics:      NewConsumerMetrics(registry),
+	})
+	if err != nil {
+		t.Fatalf("build the consumer: %v", err)
+	}
+	defer consumer.Close()
+
+	for _, topic := range topics {
+		held := `seagull_backbone_partitions_held{topic="` + topic + `"}`
+		if !metricExposed(t, registry, held) {
+			t.Errorf("a reader the group has handed nothing says nothing of the partitions of %s it holds, so no rule sees that no replica reads it", topic)
+			continue
+		}
+		if got := metricValue(t, registry, held); got != 0 {
+			t.Errorf("a reader the group has handed nothing says it holds %v partitions of %s", got, topic)
+		}
+	}
+}
+
 type staticEndOffsets struct {
 	starts  kadm.ListedOffsets
 	offsets kadm.ListedOffsets

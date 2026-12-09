@@ -1,9 +1,11 @@
 package broker
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -79,5 +81,48 @@ func TestTheEndOfAGroupSessionIsNotReadAsAFetch(t *testing.T) {
 	}
 	if got := metricValue(t, registry, `seagull_backbone_denials_total{reason="authorization"}`); got != 1 {
 		t.Errorf("the refusal that ended the group session was counted %v times, want once", got)
+	}
+}
+
+func TestAReaderThatClosesAsksToLeaveItsGroupWithinABudget(t *testing.T) {
+	consumer, err := NewConsumer(ConsumerConfig{
+		Brokers:      []string{"127.0.0.1:1"},
+		Topic:        stream,
+		Group:        "closing",
+		MaxRecords:   1,
+		FetchMaxWait: time.Second,
+		Metrics:      NewConsumerMetrics(metrics.New("test")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		asked, bounded, open bool
+		deadline             time.Time
+	)
+	leave := consumer.leave
+	consumer.leave = func(ctx context.Context) error {
+		asked = true
+		deadline, bounded = ctx.Deadline()
+		open = consumer.client.Context().Err() == nil
+		return leave(ctx)
+	}
+
+	consumer.Close()
+	closed := time.Now()
+
+	switch {
+	case !asked:
+		t.Fatal("the reader closed without asking its group to let it go, so the client leaves on its own and waits as long as its retries last")
+	case !bounded:
+		t.Error("the reader asked its group to let it go with no deadline")
+	case deadline.After(closed.Add(leaveBudget)):
+		t.Errorf("the reader gave its group until %v after it closed to let it go, want at most %v", deadline.Sub(closed), leaveBudget)
+	}
+	if !open {
+		t.Error("the reader asked to leave once its client was closed, and the client's own leave, which waits on its retries, came first")
+	}
+	if consumer.client.Context().Err() == nil {
+		t.Error("the reader left its group and kept its client open")
 	}
 }

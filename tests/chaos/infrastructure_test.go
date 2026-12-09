@@ -120,6 +120,17 @@ func dropTopics(t *testing.T, admin *kadm.Client, topics ...string) {
 	}
 }
 
+// The backbone a process reaches through the suite's link: the broker
+// advertises the link's address on its linked listener, so every connection the
+// process opens crosses the link, the ones metadata sends it to as well.
+func (i *installation) linkedBackbone(t *testing.T, settings map[string]string) (*link, map[string]string) {
+	t.Helper()
+	crossing := startLink(t, i.linked, i.listener)
+	linked := maps.Clone(settings)
+	linked["SEAGULL_BACKBONE_BROKERS"] = i.linked
+	return crossing, linked
+}
+
 func (i *installation) compose(t *testing.T, arguments ...string) {
 	t.Helper()
 	if said, err := i.composeOutput(arguments...); err != nil {

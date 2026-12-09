@@ -26,6 +26,8 @@ TEST_EVENT_STORE ?= 127.0.0.1:19000
 TEST_ALERT_STORE ?= 127.0.0.1:15432
 TEST_SECURED_BROKERS ?= 127.0.0.1:19093
 CHAOS_BROKERS ?= 127.0.0.1:29092
+CHAOS_LINKED_BROKERS ?= 127.0.0.1:29094
+CHAOS_LINKED_LISTENER ?= 127.0.0.1:29093
 CHAOS_EVENT_STORE ?= 127.0.0.1:29000
 CHAOS_ALERT_STORE ?= 127.0.0.1:25432
 SECURED_BACKBONE := .local/secured-backbone
@@ -45,7 +47,7 @@ help:
 	@echo "test-race           run the same suites under the race detector"
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
-	@echo "test-chaos          build every component and fail the broker, the stores and the processes under load, on a project of its own"
+	@echo "test-chaos          build every component and fail the broker, the stores, the processes and the links between them under load, on a project of its own"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -128,6 +130,8 @@ test-chaos:
 	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
 	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
 	SEAGULL_CHAOS_BROKERS=$(CHAOS_BROKERS) \
+	SEAGULL_CHAOS_LINKED_BROKERS=$(CHAOS_LINKED_BROKERS) \
+	SEAGULL_CHAOS_LINKED_LISTENER=$(CHAOS_LINKED_LISTENER) \
 	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
 	SEAGULL_CHAOS_ALERT_STORE=$(CHAOS_ALERT_STORE) \
 	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...

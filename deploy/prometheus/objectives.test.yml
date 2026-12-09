@@ -525,6 +525,72 @@ tests:
         alertname: SeagullBackboneReaderBehind
         exp_alerts: []
 
+  - name: a topic no replica of a reader holds warns past five minutes and pages past thirty, and one moving between replicas or given back for less alerts nothing
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_partitions_held{job="event-writer",instance="writer-1:9100",topic="security.events.raw"}'
+        values: '4x10 0x35 4x10'
+      - series: 'seagull_backbone_partitions_held{job="event-writer",instance="writer-2:9100",topic="security.events.raw"}'
+        values: '0x57'
+      - series: 'seagull_backbone_partitions_held{job="analysis-engine",instance="engine-1:9100",topic="security.events.raw"}'
+        values: '4x10 0x47'
+      - series: 'seagull_backbone_partitions_held{job="analysis-engine",instance="engine-2:9100",topic="security.events.raw"}'
+        values: '0x10 4x47'
+      - series: 'seagull_backbone_partitions_held{job="alert-writer",instance="alert-writer-1:9100",topic="security.detections"}'
+        values: '4x10 0x3 4x43'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SeagullBackboneTopicUnread
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: SeagullBackboneTopicUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'No replica of event-writer holds a partition of security.events.raw'
+              description: &unread >-
+                No replica of the reader has held a partition of the topic for
+                five minutes (warning) or thirty (critical), so nothing reads what
+                the topic carries, and a reader that holds no partition has no lag
+                to report. A reader cut off from a backbone that is up counts no
+                failed fetch: its backbone readiness fails, and refreshing its lag
+                fails until its group session ends and what it held is counted
+                lost. A reader the backbone refuses its group or its topic is
+                reported denied as well.
+      - eval_time: 40m
+        alertname: SeagullBackboneTopicUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'No replica of event-writer holds a partition of security.events.raw'
+              description: *unread
+      - eval_time: 42m
+        alertname: SeagullBackboneTopicUnread
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'No replica of event-writer holds a partition of security.events.raw'
+              description: *unread
+          - exp_labels:
+              severity: critical
+              job: event-writer
+              topic: security.events.raw
+            exp_annotations:
+              summary: 'No replica of event-writer holds a partition of security.events.raw'
+              description: *unread
+      - eval_time: 48m
+        alertname: SeagullBackboneTopicUnread
+        exp_alerts: []
+
   - name: a feed held whole once and never again goes stale, a feed held every hour does not, and one never held whole is said to be
     interval: 5m
     input_series:

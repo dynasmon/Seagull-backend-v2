@@ -265,6 +265,7 @@ func (m *ConsumerMetrics) publishLocked(key lagPartition, position lagPosition) 
 func (m *ConsumerMetrics) reading(topic string) {
 	m.records.WithLabelValues(topic)
 	m.delays.WithLabelValues(topic)
+	m.held.WithLabelValues(topic).Set(0)
 }
 
 func (m *ConsumerMetrics) quarantining(topic string) { m.quarantines.WithLabelValues(topic) }

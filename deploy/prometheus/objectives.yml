@@ -257,6 +257,40 @@ groups:
             readiness say which dependency refuses it. The first reading of a
             large feed is a burst the advisory readers work off.
 
+      - alert: SeagullBackboneTopicUnread
+        expr: sum by (job, topic) (seagull_backbone_partitions_held) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No replica of {{ $labels.job }} holds a partition of {{ $labels.topic }}'
+          description: >-
+            No replica of the reader has held a partition of the topic for
+            five minutes (warning) or thirty (critical), so nothing reads what
+            the topic carries, and a reader that holds no partition has no lag
+            to report. A reader cut off from a backbone that is up counts no
+            failed fetch: its backbone readiness fails, and refreshing its lag
+            fails until its group session ends and what it held is counted
+            lost. A reader the backbone refuses its group or its topic is
+            reported denied as well.
+
+      - alert: SeagullBackboneTopicUnread
+        expr: sum by (job, topic) (seagull_backbone_partitions_held) == 0
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No replica of {{ $labels.job }} holds a partition of {{ $labels.topic }}'
+          description: >-
+            No replica of the reader has held a partition of the topic for
+            five minutes (warning) or thirty (critical), so nothing reads what
+            the topic carries, and a reader that holds no partition has no lag
+            to report. A reader cut off from a backbone that is up counts no
+            failed fetch: its backbone readiness fails, and refreshing its lag
+            fails until its group session ends and what it held is counted
+            lost. A reader the backbone refuses its group or its topic is
+            reported denied as well.
+
   - name: seagull-advisory-feeds
     rules:
       - alert: SeagullAdvisoryFeedStale

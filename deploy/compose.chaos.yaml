@@ -2,7 +2,9 @@
 # runs the platform on, so `make test-chaos` runs them as a project of its own,
 # on ports of its own: a running stack and the integration suite keep theirs.
 # The backbone network is internal, so the ports are published from a second
-# one, as compose.test.yaml does.
+# one, as compose.test.yaml does. The broker's linked listener is advertised
+# where the suite's link listens, so a process given that address reaches the
+# broker through the link alone, and the suite can part, deafen or narrow it.
 
 networks:
   backbone-chaos: {}
@@ -18,11 +20,12 @@ services:
       - --reserve-memory=0M
       - --overprovisioned
       - --check=false
-      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29092
-      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:29092
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29092,linked://0.0.0.0:29093
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:29092,linked://127.0.0.1:29094
     networks: [backbone, backbone-chaos]
     ports:
       - "127.0.0.1:29092:29092"
+      - "127.0.0.1:29093:29093"
 
   clickhouse:
     networks: [backbone, backbone-chaos]

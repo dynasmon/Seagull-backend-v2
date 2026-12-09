@@ -87,6 +87,7 @@ tests:
                 what its grant does not hold (authorization), so the process reads,
                 writes and commits nothing the refusal covers, and backbone-access
                 fails its readiness naming the newest refusal. A reader refused its
-                group or its topic fetches nothing, so its lag need not grow and
-                nothing else alerts. A single refusal, as when a grant is applied
+                group or its topic fetches nothing, so its lag need not grow, and
+                holds no partition of it, which SeagullBackboneTopicUnread reports
+                without saying why. A single refusal, as when a grant is applied
                 again, does not page.

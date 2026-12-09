@@ -45,6 +45,7 @@ type process struct {
 	halted  bool
 	starts  int
 	exits   []string
+	exited  []time.Time
 	ended   chan struct{}
 }
 
@@ -105,6 +106,7 @@ func (p *process) supervise() {
 		p.mu.Lock()
 		p.running = nil
 		p.exits = append(p.exits, fmt.Sprintf("%v after %s", err, time.Since(began).Round(time.Millisecond)))
+		p.exited = append(p.exited, time.Now())
 		halted := p.halted
 		p.mu.Unlock()
 		if halted {
@@ -181,6 +183,12 @@ func (p *process) stop(t *testing.T) {
 	}
 }
 
+func (p *process) exitTimes() []time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]time.Time(nil), p.exited...)
+}
+
 func (p *process) runs() (int, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -226,21 +234,30 @@ func (p *process) metric(t *testing.T, series string, labels map[string]string) 
 // The sum of every sample of a series whose labels include the ones asked for,
 // read from the text exposition the process serves on its operational listener.
 func (p *process) read(series string, labels map[string]string) (float64, error) {
+	values, err := p.matching(series, labels)
+	total := 0.0
+	for _, value := range values {
+		total += value
+	}
+	return total, err
+}
+
+func (p *process) matching(series string, labels map[string]string) ([]float64, error) {
 	found, err := p.samples(series)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	total := 0.0
+	var values []float64
 	for _, held := range found {
 		matches := true
 		for key, wanted := range labels {
 			matches = matches && held.labels[key] == wanted
 		}
 		if matches {
-			total += held.value
+			values = append(values, held.value)
 		}
 	}
-	return total, nil
+	return values, nil
 }
 
 type metricSample struct {

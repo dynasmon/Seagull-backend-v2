@@ -31,6 +31,8 @@ type installation struct {
 	logs       string
 	composer   string
 	brokers    string
+	linked     string
+	listener   string
 	store      string
 	alerts     string
 	material   string
@@ -53,7 +55,7 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) (int, error) {
 	settings := map[string]string{}
-	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE", "ALERT_STORE"} {
+	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "LINKED_BROKERS", "LINKED_LISTENER", "EVENT_STORE", "ALERT_STORE"} {
 		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_CHAOS_" + name))
 		if settings[name] == "" {
 			return m.Run(), nil
@@ -74,6 +76,8 @@ func run(m *testing.M) (int, error) {
 		logs:       settings["LOGS"],
 		composer:   settings["COMPOSE"],
 		brokers:    settings["BROKERS"],
+		linked:     settings["LINKED_BROKERS"],
+		listener:   settings["LINKED_LISTENER"],
 		store:      settings["EVENT_STORE"],
 		alerts:     settings["ALERT_STORE"],
 		material:   material,

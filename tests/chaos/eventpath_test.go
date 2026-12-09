@@ -44,7 +44,22 @@ type eventPath struct {
 	fleet   *fleet
 }
 
+type linked int
+
+const (
+	unlinked linked = iota
+	gatewayToBackbone
+	writerToBackbone
+	writerToStore
+)
+
 func startEventPath(t *testing.T, scenario string) *eventPath {
+	t.Helper()
+	path, _ := startEventPathAcross(t, scenario, unlinked)
+	return path
+}
+
+func startEventPathAcross(t *testing.T, scenario string, across linked) (*eventPath, *link) {
 	t.Helper()
 	i := need(t)
 	path := &eventPath{installation: i, prefix: fmt.Sprintf("c%s-%s-", i.run, scenario)}
@@ -54,20 +69,33 @@ func startEventPath(t *testing.T, scenario string) *eventPath {
 	}
 	i.admit(t, agents)
 
-	address := freeAddress(t)
-	path.gateway = i.launchGateway(t, address, i.backbone())
-	path.writer = i.launch(t, "event-writer", i.withBackbone(map[string]string{
+	gateway := i.backbone()
+	writer := i.withBackbone(map[string]string{
 		"SEAGULL_EVENT_STORE_ADDRESS":       i.store,
 		"SEAGULL_EVENT_STORE_DATABASE":      storeDatabase,
 		"SEAGULL_EVENT_STORE_PASSWORD_FILE": filepath.Join(i.principals, "event-writer"),
 		"SEAGULL_EVENT_STORE_TLS":           "false",
-	}))
+	})
+	var crossing *link
+	switch across {
+	case gatewayToBackbone:
+		crossing, gateway = i.linkedBackbone(t, gateway)
+	case writerToBackbone:
+		crossing, writer = i.linkedBackbone(t, writer)
+	case writerToStore:
+		crossing = startLink(t, "127.0.0.1:0", i.store)
+		writer["SEAGULL_EVENT_STORE_ADDRESS"] = crossing.address()
+	}
+
+	address := freeAddress(t)
+	path.gateway = i.launchGateway(t, address, gateway)
+	path.writer = i.launch(t, "event-writer", writer)
 	path.gateway.awaitReady(t, time.Minute)
 	path.writer.awaitReady(t, time.Minute)
 
 	path.fleet = startFleet(t, i.authority, "https://"+address, agents, batchPace)
 	path.fleet.awaitProgress(t, steadyEvents, time.Minute)
-	return path
+	return path, crossing
 }
 
 func (i *installation) launchGateway(t *testing.T, address string, backbone map[string]string) *process {
@@ -123,14 +151,7 @@ func TestAnAcknowledgedEventSurvivesTheBrokerBeingKilledUnderLoad(t *testing.T) 
 
 	path.account(t)
 	path.backboneOutageWasSaid(t)
-	if stale := path.fleet.answers()["503 roster_stale"]; stale == 0 {
-		t.Error("no batch was answered 503 roster_stale once the roster went unconfirmed past its bound")
-	} else if counted := path.gateway.metric(t, "seagull_ingest_rejections_total", map[string]string{"reason": "roster_stale"}); int(counted) != stale {
-		t.Errorf("seagull_ingest_rejections_total{reason=\"roster_stale\"} is %v and the fleet was answered roster_stale %d times", counted, stale)
-	}
-	if !path.gateway.book.sequence("agent_roster_stale", nil) {
-		t.Error("the gateway never logged agent_roster_stale while it admitted nothing")
-	}
+	path.rosterStaleWasSaid(t)
 }
 
 func TestAnAgentIsAnsweredWithinThePublishBudgetWhileTheBrokerHangs(t *testing.T) {
@@ -250,6 +271,18 @@ func (p *eventPath) backboneOutageWasSaid(t *testing.T) {
 	}
 }
 
+func (p *eventPath) rosterStaleWasSaid(t *testing.T) {
+	t.Helper()
+	if stale := p.fleet.answers()["503 roster_stale"]; stale == 0 {
+		t.Error("no batch was answered 503 roster_stale once the roster went unconfirmed past its bound")
+	} else if counted := p.gateway.metric(t, "seagull_ingest_rejections_total", map[string]string{"reason": "roster_stale"}); int(counted) != stale {
+		t.Errorf("seagull_ingest_rejections_total{reason=\"roster_stale\"} is %v and the fleet was answered roster_stale %d times", counted, stale)
+	}
+	if !p.gateway.book.sequence("agent_roster_stale", nil) {
+		t.Error("the gateway never logged agent_roster_stale while it admitted nothing")
+	}
+}
+
 func (p *eventPath) storeOutageIsSaid(t *testing.T, since time.Time, within time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), within)
@@ -324,10 +357,17 @@ func (w window) String() string {
 		w.freezes, w.partition, w.stored, w.committed)
 }
 
+func (p *eventPath) killBetweenWriteAndCommit(t *testing.T, inspect driver.Conn, admin *kadm.Client, within time.Duration) window {
+	t.Helper()
+	caught := p.freezeBetweenWriteAndCommit(t, inspect, admin, within)
+	p.writer.kill(t)
+	return caught
+}
+
 // A frozen writer neither stores nor commits, so what the store and the group
 // say of it can be compared: when they disagree it was stopped between the two,
-// and it is killed there.
-func (p *eventPath) killBetweenWriteAndCommit(t *testing.T, inspect driver.Conn, admin *kadm.Client, within time.Duration) window {
+// and it is left frozen there.
+func (p *eventPath) freezeBetweenWriteAndCommit(t *testing.T, inspect driver.Conn, admin *kadm.Client, within time.Duration) window {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for freezes := 1; time.Now().Before(deadline); freezes++ {
@@ -337,7 +377,6 @@ func (p *eventPath) killBetweenWriteAndCommit(t *testing.T, inspect driver.Conn,
 		}
 		time.Sleep(frozenSettle)
 		if caught, found := p.frozenWindow(inspect, admin); found {
-			p.writer.kill(t)
 			caught.freezes = freezes
 			return caught
 		}

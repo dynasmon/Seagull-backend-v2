@@ -170,7 +170,9 @@ Every process that reaches the backbone, as itself and held to its grant
 While the backbone refuses it, `backbone-access` fails its readiness and the
 denials say whether the backbone refused who the process is or what it asked for.
 Refusals that go on for five minutes fire `SeagullBackboneAccessDenied`: a
-reader refused its group or its topic fetches nothing, so nothing else says so.
+reader refused its group or its topic fetches nothing, so its lag need not grow,
+and holds no partition of it, which `SeagullBackboneTopicUnread` reports without
+saying why.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |
@@ -188,11 +190,19 @@ Logs:
 
 Every process that reads a topic in a consumer group and commits its position
 only once what it did with a batch is durable. A reader that cannot make a batch
-durable retries it and does not commit, so its lag in records grows; one the
-backbone cannot serve counts fetch errors and fails its `backbone` readiness; a
-refused commit means the batch is delivered again, which every reader is built
-to take. A reader is handed partitions and gives them back as replicas come and
-go.
+durable retries it and does not commit, so its lag in records grows; a refused
+commit means the batch is delivered again, which every reader is built to take.
+A reader is handed partitions and gives them back as replicas come and go, and
+says how many of each topic it holds from its start, before the group has handed
+it any.
+
+A partition the backbone answers for with an error counts a fetch error. A
+reader the backbone does not answer, because it is down or the way to it is cut,
+counts none, since the client asks again on its own: its `backbone` readiness
+fails, refreshing its lag fails, and its lag in records stays what it last read.
+Once its group session ends it gives back what it held as `lost`, says nothing
+more of their lag and holds no partition; once no replica of a reader has held a
+partition of a topic for five minutes, `SeagullBackboneTopicUnread` fires.
 
 A reader that quarantines what it cannot process counts it by the topic it read
 it from, once the quarantine has taken it, so the share of what a reader read
@@ -211,8 +221,8 @@ five seconds with the end offsets, so a reader that cannot make a batch durable
 shows its wait growing without fetching again. Records read back below the
 committed position to rebuild what a rule remembers are not counted. Between a
 commit and the next batch it keeps the age it had, since only the end of the
-partition says the reader caught up; a reader that cannot fetch at all says so
-by its fetch errors and its lag in records.
+partition says the reader caught up, which a reader the backbone does not answer
+cannot read.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |
@@ -1037,7 +1047,7 @@ of an hour, the roster's for a minute.
 | Event to detection | 99% of events are decided, and what was decided is durable on `security.detections`, within 30 s of the gateway publishing them | `seagull_backbone_record_delay_seconds` of `analysis-engine` on `security.events.raw` | `SeagullDetectionLate` |
 | Detection to alert | 99% of detections are taken by the alert writer, what they raised durable in PostgreSQL, within 30 s of the engine publishing them | `seagull_backbone_record_delay_seconds` of `alert-writer` on `security.detections` | `SeagullAlertLate` |
 | Quarantine | 99.9% of the records a reader reads are processed, not quarantined | `seagull_backbone_records_quarantined_total` of `seagull_backbone_records_fetched_total`, by reader and topic | `SeagullRecordsQuarantined` |
-| Reader lag | No reader holds a record it has not committed for longer than 5 min (`warning`) or 30 min (`critical`) | `seagull_backbone_consumer_lag_seconds`, by reader and topic, so a partition moving between replicas is one alert | `SeagullBackboneReaderBehind` |
+| Reader lag | No reader holds a record it has not committed for longer than 5 min (`warning`) or 30 min (`critical`) | `seagull_backbone_consumer_lag_seconds`, by reader and topic, so a partition moving between replicas is one alert; a topic no replica of a reader holds a partition of has no lag, and is reported once none has for 5 min or 30 min, by `seagull_backbone_partitions_held` | `SeagullBackboneReaderBehind`, `SeagullBackboneTopicUnread` |
 | Roster | No gateway goes longer than its bound without confirming its roster | `seagull_ingest_roster_confirmed_age_seconds` past `seagull_ingest_roster_stale_after_seconds`, for a minute | `SeagullAgentRosterStale` |
 | Feed freshness | The platform's copy of every feed is younger than 6 h (`warning`) and 24 h (`critical`); the matcher refuses to close anything on one older than 48 h | `seagull_advisoryfeed_synced_timestamp_seconds`; a feed never held whole has no age, and is reported once it has been asked for 6 h or 24 h | `SeagullAdvisoryFeedStale`, `SeagullAdvisoryFeedNeverSynced` |
 

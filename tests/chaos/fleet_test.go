@@ -344,6 +344,40 @@ func (f *fleet) awaitProgress(t *testing.T, events int, within time.Duration) {
 	}
 }
 
+// Waits until every agent was answered the code once more than when asked. An
+// agent holds one batch at a time, so once each was, none still waits on an
+// answer to a batch it sent before.
+func (f *fleet) awaitEachAnswered(t *testing.T, code string, within time.Duration) {
+	t.Helper()
+	before := f.answeredEach(code)
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	answered := awaitCondition(ctx, 100*time.Millisecond, func() bool {
+		for n, count := range f.answeredEach(code) {
+			if count == before[n] {
+				return f.failures() != nil
+			}
+		}
+		return true
+	})
+	if err := f.failures(); err != nil {
+		t.Fatalf("an agent was answered what no agent should be: %v", err)
+	}
+	if !answered {
+		t.Fatalf("not every agent was answered %s within %s; answers: %v", code, within, f.answers())
+	}
+}
+
+func (f *fleet) answeredEach(code string) []int {
+	counts := make([]int, 0, len(f.agents))
+	for _, member := range f.agents {
+		member.mu.Lock()
+		counts = append(counts, member.answers[code])
+		member.mu.Unlock()
+	}
+	return counts
+}
+
 func (f *fleet) finish(t *testing.T, within time.Duration) {
 	t.Helper()
 	f.draining.Store(true)

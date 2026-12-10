@@ -61,7 +61,11 @@ func startEventPath(t *testing.T, scenario string) *eventPath {
 
 func startEventPathAcross(t *testing.T, scenario string, across linked) (*eventPath, *link) {
 	t.Helper()
-	i := need(t)
+	return startEventPathOn(t, need(t), scenario, across)
+}
+
+func startEventPathOn(t *testing.T, i *installation, scenario string, across linked) (*eventPath, *link) {
+	t.Helper()
 	path := &eventPath{installation: i, prefix: fmt.Sprintf("c%s-%s-", i.run, scenario)}
 	agents := make([]string, fleetSize)
 	for n := range agents {
@@ -244,6 +248,15 @@ func TestAWriterKilledBetweenItsWriteAndItsCommitStoresEveryEventOnce(t *testing
 
 func (p *eventPath) backboneOutageWasSaid(t *testing.T) {
 	t.Helper()
+	p.refusalWasSaid(t)
+	p.gateway.awaitReady(t, time.Minute)
+	if !p.gateway.book.sequence("readiness_changed", degraded("backbone"), ready) {
+		t.Error("the gateway's readiness never said the backbone was away and then that it was back")
+	}
+}
+
+func (p *eventPath) refusalWasSaid(t *testing.T) {
+	t.Helper()
 	answers := p.fleet.answers()
 	refused := p.fleet.refusedBatches("503 backbone_unavailable")
 	if len(refused) == 0 {
@@ -262,12 +275,8 @@ func (p *eventPath) backboneOutageWasSaid(t *testing.T) {
 		t.Errorf("seagull_ingest_batches_total{outcome=\"unavailable\"} is %v and the fleet was answered backbone_unavailable %d times",
 			counted, answers["503 backbone_unavailable"])
 	}
-	p.gateway.awaitReady(t, time.Minute)
-	if !p.gateway.book.sequence("readiness_changed", degraded("backbone"), ready) {
-		t.Error("the gateway's readiness never said the backbone was away and then that it was back")
-	}
 	if starts, exits := p.gateway.runs(); starts != 1 {
-		t.Errorf("the gateway was started %d times to ride out a backbone outage: %v", starts, exits)
+		t.Errorf("the gateway was started %d times to ride out a backbone that took no batch: %v", starts, exits)
 	}
 }
 

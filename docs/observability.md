@@ -588,7 +588,12 @@ Readiness: `backbone`, `backbone-access`, `event-store`.
 How it fails, and what says so: the store does not take a batch, so
 `seagull_eventstore_batches_total{outcome="retried"}` and the lag grow and
 `event-store` fails its readiness; a record it cannot store is quarantined alone,
-counted by reason.
+counted by reason. The backbone does not take what the writer quarantines,
+because a broker refuses it or is gone: the batch is written again,
+`seagull_eventstore_batches_total{outcome="retried"}` and the lag grow,
+`event_batch_not_durable` names the quarantine, `backbone` fails its readiness
+while the backbone cannot be reached, and nothing is committed until the
+quarantine takes the records.
 
 Logs:
 

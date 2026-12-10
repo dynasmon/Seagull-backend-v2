@@ -27,6 +27,34 @@ services:
       - "127.0.0.1:29092:29092"
       - "127.0.0.1:29093:29093"
 
+  # A broker on a disk of its own, small enough for a scenario to fill: the
+  # broker the other scenarios stop and kill keeps its data on a volume, which
+  # outlives its container and is as large as the host's disk. This disk lives
+  # and dies with its container, so the broker on it is never restarted.
+  redpanda-small-disk:
+    extends:
+      file: compose.yaml
+      service: redpanda
+    profiles: [disk]
+    command:
+      - redpanda
+      - start
+      - --node-id=0
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:29095
+      - --advertise-kafka-addr=internal://redpanda-small-disk:9092,external://127.0.0.1:29095
+    restart: "no"
+    networks: !override [backbone-chaos]
+    ports:
+      - "127.0.0.1:29095:29095"
+    volumes: !reset []
+    tmpfs:
+      - /var/lib/redpanda/data:size=256m,uid=101,gid=101
+
   clickhouse:
     networks: [backbone, backbone-chaos]
     ports:

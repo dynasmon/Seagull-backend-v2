@@ -48,7 +48,11 @@ type detectionPath struct {
 
 func startDetectionPath(t *testing.T, scenario string, engines int) *detectionPath {
 	t.Helper()
-	i := need(t)
+	return startDetectionPathOn(t, need(t), scenario, engines)
+}
+
+func startDetectionPathOn(t *testing.T, i *installation, scenario string, engines int) *detectionPath {
+	t.Helper()
 	backbone, own := i.scenarioBackbone(t, scenario)
 	path := &detectionPath{
 		installation: i,
@@ -86,7 +90,12 @@ func startDetectionPath(t *testing.T, scenario string, engines int) *detectionPa
 
 func startAlertPath(t *testing.T, scenario string, engines int) *detectionPath {
 	t.Helper()
-	path := startDetectionPath(t, scenario, engines)
+	return startAlertPathOn(t, need(t), scenario, engines)
+}
+
+func startAlertPathOn(t *testing.T, i *installation, scenario string, engines int) *detectionPath {
+	t.Helper()
+	path := startDetectionPathOn(t, i, scenario, engines)
 	path.admitted = path.startTap(t, path.own.Events.Name, readEvent)
 	path.decided = path.startTap(t, path.own.Detections.Name, readDetection)
 	path.detectionWriter = path.launch(t, detectionWriter, path.withScenario(map[string]string{

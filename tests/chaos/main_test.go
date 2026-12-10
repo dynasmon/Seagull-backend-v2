@@ -33,6 +33,7 @@ type installation struct {
 	brokers    string
 	linked     string
 	listener   string
+	smallDisk  string
 	store      string
 	alerts     string
 	material   string
@@ -55,7 +56,7 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) (int, error) {
 	settings := map[string]string{}
-	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "LINKED_BROKERS", "LINKED_LISTENER", "EVENT_STORE", "ALERT_STORE"} {
+	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "LINKED_BROKERS", "LINKED_LISTENER", "SMALL_DISK_BROKERS", "EVENT_STORE", "ALERT_STORE"} {
 		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_CHAOS_" + name))
 		if settings[name] == "" {
 			return m.Run(), nil
@@ -78,6 +79,7 @@ func run(m *testing.M) (int, error) {
 		brokers:    settings["BROKERS"],
 		linked:     settings["LINKED_BROKERS"],
 		listener:   settings["LINKED_LISTENER"],
+		smallDisk:  settings["SMALL_DISK_BROKERS"],
 		store:      settings["EVENT_STORE"],
 		alerts:     settings["ALERT_STORE"],
 		material:   material,
@@ -131,17 +133,7 @@ func (i *installation) prepare() error {
 	if i.topics, err = i.declared(); err != nil {
 		return err
 	}
-	// A production Redpanda acknowledges a record once it is on disk; the image
-	// the development stack runs turns write caching on, which acknowledges from
-	// memory (ADR 41). The suite kills its one broker as a production broker
-	// dies, so it runs it as one.
-	if said, err := i.composeOutput("exec", "-T", "redpanda", "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
-		return fmt.Errorf("turn the broker's write caching off: %w\n%s", err, said)
-	}
-	if err := i.migrate("backbone-migrator", "backbone-migrator", i.backbone()); err != nil {
-		return err
-	}
-	if err := i.writesThrough(i.topics.Events.Name); err != nil {
+	if err := i.prepareBackbone("redpanda", "backbone-migrator"); err != nil {
 		return err
 	}
 	if err := i.migrate("store-migrator", "store-migrator", map[string]string{
@@ -153,6 +145,20 @@ func (i *installation) prepare() error {
 		return err
 	}
 	return i.migrate("control-migrator", "control-migrator", i.alertStore())
+}
+
+// A production Redpanda acknowledges a record once it is on disk; the image
+// the development stack runs turns write caching on, which acknowledges from
+// memory (ADR 41). The suite fails its brokers as production brokers fail, so
+// it runs each as one.
+func (i *installation) prepareBackbone(service, log string) error {
+	if said, err := i.composeOutput("exec", "-T", service, "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
+		return fmt.Errorf("turn the write caching of %s off: %w\n%s", service, err, said)
+	}
+	if err := i.migrate("backbone-migrator", log, i.backbone()); err != nil {
+		return err
+	}
+	return i.writesThrough(i.topics.Events.Name)
 }
 
 func (i *installation) writesThrough(topic string) error {

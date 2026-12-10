@@ -170,7 +170,7 @@ make test              # unit, architecture and end-to-end suites
 make test-race         # the same under the race detector
 make test-integration  # against a live Redpanda and ClickHouse, including crash, replay and rebalance
 make test-load         # ingest load scenarios
-make test-chaos        # this commit's executables under a failing broker, stores, readers and links, every event, detection and alert counted
+make test-chaos        # this commit's executables under a failing or full broker, stores, readers and links, every event, detection and alert counted
 make test-alerts       # the scrape configuration and the operational alert rules
 make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages

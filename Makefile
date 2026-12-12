@@ -29,6 +29,7 @@ CHAOS_BROKERS ?= 127.0.0.1:29092
 CHAOS_LINKED_BROKERS ?= 127.0.0.1:29094
 CHAOS_LINKED_LISTENER ?= 127.0.0.1:29093
 CHAOS_SMALL_DISK_BROKERS ?= 127.0.0.1:29095
+CHAOS_REPLICATED_BROKERS ?= 127.0.0.1:29096,127.0.0.1:29097,127.0.0.1:29098
 CHAOS_EVENT_STORE ?= 127.0.0.1:29000
 CHAOS_ALERT_STORE ?= 127.0.0.1:25432
 SECURED_BACKBONE := .local/secured-backbone
@@ -48,7 +49,7 @@ help:
 	@echo "test-race           run the same suites under the race detector"
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
-	@echo "test-chaos          build every component, fill the broker's disk and fail the broker, the stores, the processes and the links between them under load, on a project of its own"
+	@echo "test-chaos          build every component, fill the broker's disk, kill each of three brokers in turn and fail the broker, the stores, the processes and the links between them under load, on a project of its own"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -125,7 +126,7 @@ test-load:
 
 test-chaos:
 	$(MAKE) build DIST=$(CHAOS)/bin
-	$(COMPOSE_CHAOS) --profile disk down --volumes --remove-orphans
+	$(COMPOSE_CHAOS) --profile disk --profile replicated down --volumes --remove-orphans
 	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
 	SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
 	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
@@ -134,6 +135,7 @@ test-chaos:
 	SEAGULL_CHAOS_LINKED_BROKERS=$(CHAOS_LINKED_BROKERS) \
 	SEAGULL_CHAOS_LINKED_LISTENER=$(CHAOS_LINKED_LISTENER) \
 	SEAGULL_CHAOS_SMALL_DISK_BROKERS=$(CHAOS_SMALL_DISK_BROKERS) \
+	SEAGULL_CHAOS_REPLICATED_BROKERS=$(CHAOS_REPLICATED_BROKERS) \
 	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
 	SEAGULL_CHAOS_ALERT_STORE=$(CHAOS_ALERT_STORE) \
 	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...

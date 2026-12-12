@@ -193,6 +193,9 @@ Every process that reads a topic in a consumer group and commits its position
 only once what it did with a batch is durable. A reader that cannot make a batch
 durable retries it and does not commit, so its lag in records grows; a refused
 commit means the batch is delivered again, which every reader is built to take.
+A commit that reaches no broker is made again for up to 30 s, the time the client
+gives a commit, so a reader whose group's coordinating broker dies keeps its
+process while the backbone moves the group to another broker.
 A reader is handed partitions and gives them back as replicas come and go, and
 says how many of each topic it holds from its start, before the group has handed
 it any.

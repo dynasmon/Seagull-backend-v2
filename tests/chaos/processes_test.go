@@ -59,6 +59,13 @@ func (i *installation) launchAs(t *testing.T, name, component string, settings m
 	settings = maps.Clone(settings)
 	settings["SEAGULL_OPS_ADDRESS"] = freeAddress(t)
 	settings["SEAGULL_LOG_FORMAT"] = "json"
+	if i.secured != nil {
+		password, err := i.secured.password(component)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings["SEAGULL_BACKBONE_SASL_PASSWORD"] = password
+	}
 
 	scenario := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
 	file, err := os.Create(filepath.Join(i.logs, scenario+"."+name+".log"))

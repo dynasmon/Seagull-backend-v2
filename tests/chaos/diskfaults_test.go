@@ -299,10 +299,10 @@ func steady(t *testing.T, components ...*process) {
 	t.Helper()
 	for _, component := range components {
 		if component.book.sequence("readiness_changed", func(entry map[string]any) bool { return entry["status"] != "ok" }) {
-			t.Errorf("%s said it was not ready while the broker, short of disk, still answered it", component.name)
+			t.Errorf("%s said it was not ready while the backbone still answered it", component.name)
 		}
 		if starts, exits := component.runs(); starts != 1 {
-			t.Errorf("%s was started %d times while the broker refused only writes: %v", component.name, starts, exits)
+			t.Errorf("%s was started %d times while the backbone still answered it: %v", component.name, starts, exits)
 		}
 	}
 }

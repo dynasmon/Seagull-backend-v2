@@ -398,7 +398,7 @@ func (c *Consumer) refreshLag(ctx context.Context) {
 }
 
 func (c *Consumer) Ping(ctx context.Context) error {
-	if err := c.client.Ping(ctx); err != nil {
+	if err := reach(ctx, c.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

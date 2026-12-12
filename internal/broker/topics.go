@@ -529,7 +529,7 @@ func (p *Provisioner) Apply(ctx context.Context, topics []Topic) ([]string, erro
 }
 
 func (p *Provisioner) Ping(ctx context.Context) error {
-	if err := p.client.Ping(ctx); err != nil {
+	if err := reach(ctx, p.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

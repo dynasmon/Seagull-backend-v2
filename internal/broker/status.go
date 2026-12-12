@@ -71,7 +71,7 @@ func (s *Status) PublishStatus(ctx context.Context, reports []*agentv1.Status) e
 }
 
 func (s *Status) Ping(ctx context.Context) error {
-	if err := s.client.Ping(ctx); err != nil {
+	if err := reach(ctx, s.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

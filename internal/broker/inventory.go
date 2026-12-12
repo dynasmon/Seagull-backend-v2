@@ -69,7 +69,7 @@ func (i *Inventory) PublishInventory(ctx context.Context, records []*inventoryv1
 }
 
 func (i *Inventory) Ping(ctx context.Context) error {
-	if err := i.client.Ping(ctx); err != nil {
+	if err := reach(ctx, i.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

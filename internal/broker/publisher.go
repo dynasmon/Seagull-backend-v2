@@ -163,7 +163,7 @@ func encode(topic string, events []*eventv1.Event) ([]*kgo.Record, error) {
 }
 
 func (p *Publisher) Ping(ctx context.Context) error {
-	if err := p.client.Ping(ctx); err != nil {
+	if err := reach(ctx, p.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

@@ -55,7 +55,7 @@ func (r *Refusals) PublishRefusals(ctx context.Context, refused []*agentv1.Refus
 }
 
 func (r *Refusals) Ping(ctx context.Context) error {
-	if err := r.client.Ping(ctx); err != nil {
+	if err := reach(ctx, r.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

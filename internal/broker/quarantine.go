@@ -73,7 +73,7 @@ func (q *Quarantine) Publish(ctx context.Context, refused []Refused) error {
 }
 
 func (q *Quarantine) Ping(ctx context.Context) error {
-	if err := q.client.Ping(ctx); err != nil {
+	if err := reach(ctx, q.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

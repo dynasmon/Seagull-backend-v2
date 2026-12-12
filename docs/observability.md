@@ -137,7 +137,8 @@ that keeps moving, and `SeagullProcessRestarting` fires once it has moved three
 times in a quarter of an hour. A readiness check that does not answer within
 `SEAGULL_READINESS_TIMEOUT` fails as `no answer within` that budget, and is not
 asked again until it returns, so a dependency that hangs costs readiness its budget
-and no more.
+and no more. A backbone check asks every broker its client knows at once and holds
+on the first answer, so a broker that hangs fails it only while no other answers.
 
 | Signal | Type | Labels | Says |
 | --- | --- | --- | --- |

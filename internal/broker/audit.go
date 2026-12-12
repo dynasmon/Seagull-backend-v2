@@ -54,7 +54,7 @@ func auditRecord(topic string, recorded audit.Record) *kgo.Record {
 }
 
 func (a *Audit) Ping(ctx context.Context) error {
-	if err := a.client.Ping(ctx); err != nil {
+	if err := reach(ctx, a.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

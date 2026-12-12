@@ -104,7 +104,7 @@ func keyed(topic, key string, record *rulesetv1.Record) (*kgo.Record, error) {
 }
 
 func (r *Rulesets) Ping(ctx context.Context) error {
-	if err := r.client.Ping(ctx); err != nil {
+	if err := reach(ctx, r.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

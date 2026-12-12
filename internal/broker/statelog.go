@@ -157,7 +157,7 @@ func (l *StateLog) poll(ctx context.Context) ([]Record, error) {
 }
 
 func (l *StateLog) Ping(ctx context.Context) error {
-	if err := l.client.Ping(ctx); err != nil {
+	if err := reach(ctx, l.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

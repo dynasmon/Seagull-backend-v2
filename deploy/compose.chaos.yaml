@@ -6,6 +6,23 @@
 # where the suite's link listens, so a process given that address reaches the
 # broker through the link alone, and the suite can part, deafen or narrow it.
 
+x-replica: &replica
+  extends:
+    file: compose.yaml
+    service: redpanda
+  profiles: [replicated]
+  entrypoint: ["/bin/bash", "/seagull/redpanda-secured.sh"]
+  command: [--max-networking-io-control-blocks=1000]
+  restart: "no"
+  networks: !override [backbone-chaos]
+  volumes: !override
+    - ./redpanda-secured.sh:/seagull/redpanda-secured.sh:ro
+
+x-replica-environment: &replica-environment
+  SEAGULL_SECURED_SEEDS: redpanda-replica-0 redpanda-replica-1 redpanda-replica-2
+  SEAGULL_SECURED_MEMORY: 512M
+  RP_BOOTSTRAP_USER: backbone-migrator:${SEAGULL_CHAOS_REPLICATED_PASSWORD:-}:SCRAM-SHA-256
+
 networks:
   backbone-chaos: {}
 
@@ -54,6 +71,42 @@ services:
     volumes: !reset []
     tmpfs:
       - /var/lib/redpanda/data:size=256m,uid=101,gid=101
+
+  # Three brokers as production runs the backbone (ADR 41, ADR 60): a record is
+  # acknowledged once two of three replicas hold it, and every client reaches a
+  # broker over TLS, authenticates as its component and is held to its grant. A
+  # broker the suite kills starts again as the same container, with its data and
+  # the authority it minted. Each asks the kernel for few asynchronous I/O control
+  # blocks, so the three start beside the other brokers a host already runs.
+  redpanda-replica-0:
+    <<: *replica
+    environment:
+      <<: *replica-environment
+      SEAGULL_SECURED_NAME: redpanda-replica-0
+      SEAGULL_SECURED_NODE_ID: "0"
+      SEAGULL_SECURED_ADVERTISED_PORT: "29096"
+    ports:
+      - "127.0.0.1:29096:9093"
+
+  redpanda-replica-1:
+    <<: *replica
+    environment:
+      <<: *replica-environment
+      SEAGULL_SECURED_NAME: redpanda-replica-1
+      SEAGULL_SECURED_NODE_ID: "1"
+      SEAGULL_SECURED_ADVERTISED_PORT: "29097"
+    ports:
+      - "127.0.0.1:29097:9093"
+
+  redpanda-replica-2:
+    <<: *replica
+    environment:
+      <<: *replica-environment
+      SEAGULL_SECURED_NAME: redpanda-replica-2
+      SEAGULL_SECURED_NODE_ID: "2"
+      SEAGULL_SECURED_ADVERTISED_PORT: "29098"
+    ports:
+      - "127.0.0.1:29098:9093"
 
   clickhouse:
     networks: [backbone, backbone-chaos]

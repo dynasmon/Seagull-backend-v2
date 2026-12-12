@@ -80,7 +80,7 @@ func (p *Positions) Ends(ctx context.Context, topic string) (map[int32]int64, er
 }
 
 func (p *Positions) Ping(ctx context.Context) error {
-	if err := p.client.Ping(ctx); err != nil {
+	if err := reach(ctx, p.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

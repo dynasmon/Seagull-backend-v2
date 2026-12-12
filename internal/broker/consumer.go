@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -17,10 +18,12 @@ import (
 )
 
 const (
-	lagRefreshInterval = 5 * time.Second
-	lagRefreshTimeout  = 2 * time.Second
-	commitOnStopBudget = 5 * time.Second
-	leaveBudget        = 5 * time.Second
+	lagRefreshInterval    = 5 * time.Second
+	lagRefreshTimeout     = 2 * time.Second
+	commitOnStopBudget    = 5 * time.Second
+	unreachedCommitBudget = 30 * time.Second
+	unreachedCommitPause  = 500 * time.Millisecond
+	leaveBudget           = 5 * time.Second
 )
 
 type endOffsetReader interface {
@@ -263,15 +266,38 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 
 // The batch is durable before this runs, so a stopping process still advances
 // past what it finished. Cancelling the commit with the rest of the process
-// would replay work that was already decided on every deployment.
+// would replay work that was already decided on every deployment. franz-go
+// gives a commit up when it looks for the group's coordinator twice in a row on
+// a broker that is gone, as one broker of three dying makes it do, so a commit
+// that reached no broker is made again within the budget franz-go gives it.
 func (c *Consumer) commit(ctx context.Context) error {
-	err := c.commitAhead(ctx)
+	err := commitAgain(ctx, c.commitAhead, unreachedCommitBudget, unreachedCommitPause)
 	if err == nil || ctx.Err() == nil {
 		return err
 	}
 	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitOnStopBudget)
 	defer cancel()
-	return c.commitAhead(stopping)
+	return commitAgain(stopping, c.commitAhead, commitOnStopBudget, unreachedCommitPause)
+}
+
+func commitAgain(ctx context.Context, commit func(context.Context) error, within, pause time.Duration) error {
+	giveUp := time.Now().Add(within)
+	for {
+		err := commit(ctx)
+		if err == nil || !unreached(err) || time.Now().Add(pause).After(giveUp) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+	}
+}
+
+func unreached(err error) bool {
+	var dialing *net.OpError
+	return errors.As(err, &dialing) && dialing.Op == "dial"
 }
 
 func (c *Consumer) commitAhead(ctx context.Context) error {

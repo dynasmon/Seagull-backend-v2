@@ -257,11 +257,19 @@ func (p *eventPath) backboneOutageWasSaid(t *testing.T) {
 
 func (p *eventPath) refusalWasSaid(t *testing.T) {
 	t.Helper()
+	if len(p.fleet.refusedBatches("503 backbone_unavailable")) == 0 {
+		t.Errorf("no batch was answered 503 backbone_unavailable while the broker was away; answers: %v", p.fleet.answers())
+	}
+	p.refusalsWereSaid(t)
+	if starts, exits := p.gateway.runs(); starts != 1 {
+		t.Errorf("the gateway was started %d times to ride out a backbone that took no batch: %v", starts, exits)
+	}
+}
+
+func (p *eventPath) refusalsWereSaid(t *testing.T) {
+	t.Helper()
 	answers := p.fleet.answers()
 	refused := p.fleet.refusedBatches("503 backbone_unavailable")
-	if len(refused) == 0 {
-		t.Errorf("no batch was answered 503 backbone_unavailable while the broker was away; answers: %v", answers)
-	}
 	named := map[string]bool{}
 	for _, entry := range p.gateway.book.events("batch_not_durable") {
 		if id, ok := entry["batch_id"].(string); ok && entry["stream"] == "events" {
@@ -274,9 +282,6 @@ func (p *eventPath) refusalWasSaid(t *testing.T) {
 	if counted := p.gateway.metric(t, "seagull_ingest_batches_total", map[string]string{"outcome": "unavailable"}); int(counted) != answers["503 backbone_unavailable"] {
 		t.Errorf("seagull_ingest_batches_total{outcome=\"unavailable\"} is %v and the fleet was answered backbone_unavailable %d times",
 			counted, answers["503 backbone_unavailable"])
-	}
-	if starts, exits := p.gateway.runs(); starts != 1 {
-		t.Errorf("the gateway was started %d times to ride out a backbone that took no batch: %v", starts, exits)
 	}
 }
 

@@ -34,6 +34,7 @@ type installation struct {
 	linked     string
 	listener   string
 	smallDisk  string
+	replicated string
 	store      string
 	alerts     string
 	material   string
@@ -41,6 +42,7 @@ type installation struct {
 	run        string
 	topics     broker.Topology
 	authority  *devpki.Authority
+	secured    *securedBackbone
 }
 
 var installed *installation
@@ -56,7 +58,7 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) (int, error) {
 	settings := map[string]string{}
-	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "LINKED_BROKERS", "LINKED_LISTENER", "SMALL_DISK_BROKERS", "EVENT_STORE", "ALERT_STORE"} {
+	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "LINKED_BROKERS", "LINKED_LISTENER", "SMALL_DISK_BROKERS", "REPLICATED_BROKERS", "EVENT_STORE", "ALERT_STORE"} {
 		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_CHAOS_" + name))
 		if settings[name] == "" {
 			return m.Run(), nil
@@ -80,6 +82,7 @@ func run(m *testing.M) (int, error) {
 		linked:     settings["LINKED_BROKERS"],
 		listener:   settings["LINKED_LISTENER"],
 		smallDisk:  settings["SMALL_DISK_BROKERS"],
+		replicated: settings["REPLICATED_BROKERS"],
 		store:      settings["EVENT_STORE"],
 		alerts:     settings["ALERT_STORE"],
 		material:   material,
@@ -155,14 +158,35 @@ func (i *installation) prepareBackbone(service, log string) error {
 	if said, err := i.composeOutput("exec", "-T", service, "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
 		return fmt.Errorf("turn the write caching of %s off: %w\n%s", service, err, said)
 	}
-	if err := i.migrate("backbone-migrator", log, i.backbone()); err != nil {
+	settings := i.backbone()
+	if i.secured != nil {
+		password, err := i.secured.password(migrator)
+		if err != nil {
+			return err
+		}
+		settings["SEAGULL_BACKBONE_SASL_PASSWORD"] = password
+		settings["SEAGULL_BACKBONE_PRINCIPALS_DIR"] = i.secured.principals
+	}
+	if err := i.migrate(migrator, log, settings); err != nil {
 		return err
 	}
 	return i.writesThrough(i.topics.Events.Name)
 }
 
+func (i *installation) newClient(options ...kgo.Opt) (*kgo.Client, error) {
+	reaching := []kgo.Opt{kgo.SeedBrokers(strings.Split(i.brokers, ",")...)}
+	if i.secured != nil {
+		secured, err := i.secured.superuser()
+		if err != nil {
+			return nil, err
+		}
+		reaching = append(reaching, secured...)
+	}
+	return kgo.NewClient(append(reaching, options...)...)
+}
+
 func (i *installation) writesThrough(topic string) error {
-	client, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(i.brokers, ",")...))
+	client, err := i.newClient()
 	if err != nil {
 		return err
 	}

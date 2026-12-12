@@ -36,7 +36,7 @@ const (
 // One declaration of the backbone, given to every process the suite starts and
 // read back by the suite, as the x-backbone anchor of compose.yaml is.
 func (i *installation) backbone() map[string]string {
-	return map[string]string{
+	settings := map[string]string{
 		"SEAGULL_BACKBONE_BROKERS":             i.brokers,
 		"SEAGULL_BACKBONE_EVENTS_PARTITIONS":   "4",
 		"SEAGULL_BACKBONE_DURABILITY":          "development",
@@ -46,6 +46,17 @@ func (i *installation) backbone() map[string]string {
 		"SEAGULL_BACKBONE_SASL_MECHANISM":      "none",
 		"SEAGULL_LOG_LEVEL":                    "info",
 	}
+	if i.secured != nil {
+		maps.Copy(settings, map[string]string{
+			"SEAGULL_BACKBONE_DURABILITY":          "production",
+			"SEAGULL_BACKBONE_REPLICAS":            "3",
+			"SEAGULL_BACKBONE_MIN_INSYNC_REPLICAS": "2",
+			"SEAGULL_BACKBONE_TLS":                 "true",
+			"SEAGULL_BACKBONE_TLS_CA":              i.secured.authority,
+			"SEAGULL_BACKBONE_SASL_MECHANISM":      broker.MechanismScramSHA256,
+		})
+	}
+	return settings
 }
 
 func (i *installation) alertStore() map[string]string {
@@ -140,7 +151,7 @@ func (i *installation) compose(t *testing.T, arguments ...string) {
 
 func (i *installation) client(t *testing.T, options ...kgo.Opt) *kgo.Client {
 	t.Helper()
-	client, err := kgo.NewClient(append([]kgo.Opt{kgo.SeedBrokers(strings.Split(i.brokers, ",")...)}, options...)...)
+	client, err := i.newClient(options...)
 	if err != nil {
 		t.Fatalf("reach the backbone: %v", err)
 	}
@@ -179,11 +190,19 @@ func (i *installation) awaitBackbone(t *testing.T, within time.Duration) {
 
 func (i *installation) admit(t *testing.T, agents []string) {
 	t.Helper()
+	var security broker.Security
+	if i.secured != nil {
+		var err error
+		if security, err = i.secured.security(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	publisher, err := broker.NewAgents(broker.Config{
 		Brokers:         strings.Split(i.brokers, ","),
 		Topic:           i.topics.Agents.Name,
 		MaxMessageBytes: i.topics.Agents.MaxMessageBytes,
 		ClientID:        "chaos-suite",
+		Security:        security,
 	})
 	if err != nil {
 		t.Fatalf("build an admission publisher: %v", err)

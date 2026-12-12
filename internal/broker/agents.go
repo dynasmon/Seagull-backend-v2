@@ -54,7 +54,7 @@ func (a *Agents) Publish(ctx context.Context, record *agentv1.Admission) error {
 }
 
 func (a *Agents) Ping(ctx context.Context) error {
-	if err := a.client.Ping(ctx); err != nil {
+	if err := reach(ctx, a.client); err != nil {
 		return fmt.Errorf("reach the backbone: %w", named(err))
 	}
 	return nil

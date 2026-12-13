@@ -89,12 +89,17 @@ func TestAnAlertWriterKilledBetweenItsWriteAndItsCommitRaisesEveryDetectionOnce(
 
 type effectSeen func(ctx context.Context, committed map[int32]int64) (string, bool)
 
-func (p *detectionPath) killPastItsEffect(t *testing.T, component *process, group, topic string, seen effectSeen) {
+type watch struct {
+	*installation
+	admin *kadm.Client
+}
+
+func (w watch) killPastItsEffect(t *testing.T, component *process, group, topic string, seen effectSeen) {
 	t.Helper()
 	began := component.metric(t, "process_start_time_seconds", nil)
 	for kill := 1; kill <= writerKills; kill++ {
-		caught := p.killBetweenEffectAndCommit(t, component, group, topic, seen, 3*time.Minute)
-		ends := p.ends(t, topic)
+		caught := w.killBetweenEffectAndCommit(t, component, group, topic, seen, 3*time.Minute)
+		ends := w.ends(t, topic)
 		t.Logf("kill %d of %s: %s", kill, component.name, caught)
 		component.awaitReady(t, 2*time.Minute)
 		if restarted := component.metric(t, "process_start_time_seconds", nil); restarted <= began {
@@ -102,7 +107,7 @@ func (p *detectionPath) killPastItsEffect(t *testing.T, component *process, grou
 		} else {
 			began = restarted
 		}
-		p.awaitCommittedTo(t, group, topic, ends, 3*time.Minute)
+		w.awaitCommittedTo(t, group, topic, ends, 3*time.Minute)
 	}
 	if starts, exits := component.runs(); starts != writerKills+1 {
 		t.Errorf("%s was started %d times for %d kills: %v", component.name, starts, writerKills, exits)
@@ -116,7 +121,7 @@ func (p *detectionPath) killPastItsEffect(t *testing.T, component *process, grou
 // between its effect and its commit is shorter than one. A look waits only for a
 // commit already sent to land, or the reader would run too little to keep up
 // and its write budget would run out while it is frozen.
-func (p *detectionPath) killBetweenEffectAndCommit(t *testing.T, component *process, group, topic string, seen effectSeen, within time.Duration) string {
+func (w watch) killBetweenEffectAndCommit(t *testing.T, component *process, group, topic string, seen effectSeen, within time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for freezes := 1; time.Now().Before(deadline); freezes++ {
@@ -125,7 +130,7 @@ func (p *detectionPath) killBetweenEffectAndCommit(t *testing.T, component *proc
 			continue
 		}
 		time.Sleep(steppedSettle)
-		if caught, found := p.frozenPastItsEffect(group, topic, seen); found {
+		if caught, found := w.frozenPastItsEffect(group, topic, seen); found {
 			component.kill(t)
 			return fmt.Sprintf("frozen %d times before %s", freezes, caught)
 		}
@@ -136,10 +141,10 @@ func (p *detectionPath) killBetweenEffectAndCommit(t *testing.T, component *proc
 	return ""
 }
 
-func (p *detectionPath) frozenPastItsEffect(group, topic string, seen effectSeen) (string, bool) {
+func (w watch) frozenPastItsEffect(group, topic string, seen effectSeen) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	before, err := p.positions(ctx, p.admin, group, topic)
+	before, err := w.positions(ctx, w.admin, group, topic)
 	if err != nil {
 		return "", false
 	}
@@ -147,7 +152,7 @@ func (p *detectionPath) frozenPastItsEffect(group, topic string, seen effectSeen
 	if !found {
 		return "", false
 	}
-	after, err := p.positions(ctx, p.admin, group, topic)
+	after, err := w.positions(ctx, w.admin, group, topic)
 	if err != nil || !maps.Equal(before, after) {
 		return "", false
 	}
@@ -206,11 +211,11 @@ func (p *detectionPath) raisedPastTheCommit(store *pgx.Conn) effectSeen {
 	}
 }
 
-func (p *detectionPath) ends(t *testing.T, topic string) map[int32]int64 {
+func (w watch) ends(t *testing.T, topic string) map[int32]int64 {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	listed, err := p.admin.ListEndOffsets(ctx, topic)
+	listed, err := w.admin.ListEndOffsets(ctx, topic)
 	if err != nil {
 		t.Fatalf("list the end of %s: %v", topic, err)
 	}
@@ -219,14 +224,14 @@ func (p *detectionPath) ends(t *testing.T, topic string) map[int32]int64 {
 	return ends
 }
 
-func (p *detectionPath) awaitCommittedTo(t *testing.T, group, topic string, ends map[int32]int64, within time.Duration) {
+func (w watch) awaitCommittedTo(t *testing.T, group, topic string, ends map[int32]int64, within time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	var committed map[int32]int64
 	reached := awaitCondition(ctx, time.Second, func() bool {
 		var err error
-		if committed, err = p.positions(ctx, p.admin, group, topic); err != nil {
+		if committed, err = w.positions(ctx, w.admin, group, topic); err != nil {
 			return false
 		}
 		for partition, end := range ends {

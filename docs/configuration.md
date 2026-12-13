@@ -228,7 +228,8 @@ Redpanda accepts `min.insync.replicas` and does not report it back, so the
 migrator declares it on every run and reports drift only for settings a broker
 answers for. An acknowledgement is a replication guarantee and not that a disk
 holds the record: Redpanda's `write.caching`, which the default configuration
-of its container image turns on, acknowledges from memory. See [ADR 41](decisions/0041-production-is-the-default-and-development-is-declared.md).
+of its container image turns on, acknowledges from memory, and the developer mode
+that configuration also turns on starts the broker without fsync. See [ADR 41](decisions/0041-production-is-the-default-and-development-is-declared.md).
 
 ### analysis-engine
 

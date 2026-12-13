@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // What franz-go hands back when it gave a commit up because the broker it went
@@ -42,6 +44,62 @@ func TestACommitThatReachedNoBrokerIsMadeAgain(t *testing.T) {
 
 	if err := commitAgain(context.Background(), commit, time.Second, time.Millisecond); err != nil {
 		t.Fatalf("a commit that reached no broker once was given up: %v", err)
+	}
+	if attempts != 2 {
+		t.Errorf("the commit was attempted %d times, want 2", attempts)
+	}
+}
+
+// What franz-go hands back when the TLS connection it opened for a commit was
+// closed before its handshake was answered, as a proxy does in front of a broker
+// that is still starting: franz-go takes that for a misconfigured client and
+// does not try again.
+func closedAtOnce(t *testing.T) error {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	client, err := kgo.NewClient(
+		kgo.SeedBrokers(listener.Addr().String()),
+		kgo.DialTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = client.Ping(ctx)
+	if eof := (*kgo.ErrFirstReadEOF)(nil); !errors.As(err, &eof) {
+		t.Fatalf("a broker that closes every connection at once answered %v", err)
+	}
+	return err
+}
+
+func TestACommitWhoseConnectionWasClosedAtOnceIsMadeAgain(t *testing.T) {
+	closed := closedAtOnce(t)
+	attempts := 0
+	commit := func(context.Context) error {
+		attempts++
+		if attempts == 1 {
+			return closed
+		}
+		return nil
+	}
+
+	if err := commitAgain(context.Background(), commit, time.Second, time.Millisecond); err != nil {
+		t.Fatalf("a commit whose connection was closed at once was given up: %v", err)
 	}
 	if attempts != 2 {
 		t.Errorf("the commit was attempted %d times, want 2", attempts)

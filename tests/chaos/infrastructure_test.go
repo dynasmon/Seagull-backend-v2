@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,24 +96,36 @@ func topologyOf(settings map[string]string) (broker.Topology, error) {
 // descriptors allow, and every scenario would otherwise keep ten of them.
 func (i *installation) scenarioBackbone(t *testing.T, scenario string) (map[string]string, broker.Topology) {
 	t.Helper()
-	named := fmt.Sprintf("chaos.%s.%s.", i.run, scenario)
-	settings := i.withBackbone(map[string]string{
-		"SEAGULL_BACKBONE_EVENTS_TOPIC":     named + "events",
-		"SEAGULL_BACKBONE_DETECTIONS_TOPIC": named + "detections",
+	settings := i.backboneOfItsOwn(t, scenario, map[string]string{
+		"SEAGULL_BACKBONE_EVENTS_TOPIC":     "events",
+		"SEAGULL_BACKBONE_DETECTIONS_TOPIC": "detections",
 	})
 	topology, err := topologyOf(settings)
 	if err != nil {
 		t.Fatalf("declare the topics of %s: %v", scenario, err)
 	}
+	return settings, topology
+}
+
+func (i *installation) backboneOfItsOwn(t *testing.T, scenario string, topics map[string]string) map[string]string {
+	t.Helper()
+	named := fmt.Sprintf("chaos.%s.%s.", i.run, scenario)
+	own := map[string]string{}
+	for setting, suffix := range topics {
+		own[setting] = named + suffix
+	}
+	settings := i.withBackbone(own)
 	admin := kadm.NewClient(i.client(t))
-	t.Cleanup(func() { dropTopics(t, admin, topology.Events.Name, topology.Detections.Name) })
+	t.Cleanup(func() { dropTopics(t, admin, slices.Sorted(maps.Values(own))...) })
 	if err := i.migrate("backbone-migrator", named+"backbone-migrator", settings); err != nil {
 		t.Fatal(err)
 	}
-	if err := i.writesThrough(topology.Events.Name); err != nil {
-		t.Fatal(err)
+	for _, topic := range slices.Sorted(maps.Values(own)) {
+		if err := i.writesThrough(topic); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return settings, topology
+	return settings
 }
 
 func dropTopics(t *testing.T, admin *kadm.Client, topics ...string) {

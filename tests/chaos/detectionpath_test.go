@@ -30,11 +30,10 @@ const (
 // reading what the gateway admits, and a fleet whose every batch decides one
 // detection of each of the suite's rules.
 type detectionPath struct {
-	*installation
+	watch
 	prefix          string
 	backbone        map[string]string
 	own             broker.Topology
-	admin           *kadm.Client
 	gateway         *process
 	engines         []*process
 	detectionWriter *process
@@ -55,12 +54,11 @@ func startDetectionPathOn(t *testing.T, i *installation, scenario string, engine
 	t.Helper()
 	backbone, own := i.scenarioBackbone(t, scenario)
 	path := &detectionPath{
-		installation: i,
-		prefix:       fmt.Sprintf("c%s-%s-", i.run, scenario),
-		backbone:     backbone,
-		own:          own,
-		admin:        kadm.NewClient(i.client(t)),
-		poisoned:     map[string][]position{},
+		watch:    watch{installation: i, admin: kadm.NewClient(i.client(t))},
+		prefix:   fmt.Sprintf("c%s-%s-", i.run, scenario),
+		backbone: backbone,
+		own:      own,
+		poisoned: map[string][]position{},
 	}
 	agents := spreadAgents(t, path.prefix, own.Events)
 	path.progress = batchesOfProgress * eventsPerBatch * len(agents)

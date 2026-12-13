@@ -78,7 +78,7 @@ jobs:
             sleep "$((attempt * 15))"
             attempt="$((attempt + 1))"
           done
-      - name: fail the broker, the stores and the readers under load and count every event, detection and alert by identity
+      - name: fail the broker, the stores and the readers under load and count every event, detection, alert and stored record by identity
         run: make test-chaos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()

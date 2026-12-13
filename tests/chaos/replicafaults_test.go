@@ -53,7 +53,12 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersKilledInTurnUnderLoad(t
 	t.Logf("the fleet was answered %v", path.fleet.answers())
 	path.refusalsWereSaid(t)
 	steady(t, path.gateway, path.writer)
-	for _, component := range []*process{path.gateway, path.writer} {
+	heldAsProduction(t, path.gateway, path.writer)
+}
+
+func heldAsProduction(t *testing.T, components ...*process) {
+	t.Helper()
+	for _, component := range components {
 		if denied := component.metric(t, "seagull_backbone_denials_total", nil); denied != 0 {
 			t.Errorf("%s counted %v refusals from a backbone that grants it all it asks", component.name, denied)
 		}

@@ -61,7 +61,7 @@ func TestEveryBackboneClientIsReadyWhileTheBrokerItWouldAskFirstHangs(t *testing
 			}
 			defer client.Close()
 
-			if err, waited := pingWithin(client, readinessBudget); err != nil {
+			if waited, err := pingWithin(client, readinessBudget); err != nil {
 				t.Errorf("the %s client was not ready after %v while broker 0 hung and broker 1 answered: %v", name, waited, err)
 			}
 		})
@@ -86,7 +86,7 @@ func TestABackboneClientIsReadyWhileTheFirstBrokerOfItsClusterHangs(t *testing.T
 		t.Fatalf("the client knows %d brokers of its cluster, want 2", len(known))
 	}
 
-	if err, waited := pingWithin(status, readinessBudget); err != nil {
+	if waited, err := pingWithin(status, readinessBudget); err != nil {
 		t.Errorf("the client was not ready after %v while broker 0 of its cluster hung and broker 1 answered: %v", waited, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestABackboneClientNamesTheRefusalOfOneBrokerWhileAnotherHangs(t *testing.T
 	defer client.Close()
 	status := &Status{client: client, topic: stream}
 
-	if err, _ := pingWithin(status, readinessBudget); !errors.Is(err, ErrNotAuthenticated) {
+	if _, err := pingWithin(status, readinessBudget); !errors.Is(err, ErrNotAuthenticated) {
 		t.Errorf("the client said %v while one broker refused its credentials and the other hung, want the refusal named", err)
 	}
 }
@@ -114,7 +114,7 @@ func TestABackboneClientIsNotReadyWhileNoBrokerAnswers(t *testing.T) {
 	}
 	defer status.Close()
 
-	err, waited := pingWithin(status, readinessBudget)
+	waited, err := pingWithin(status, readinessBudget)
 	if err == nil {
 		t.Fatal("the client was ready while no broker answered")
 	}
@@ -123,12 +123,12 @@ func TestABackboneClientIsNotReadyWhileNoBrokerAnswers(t *testing.T) {
 	}
 }
 
-func pingWithin(client pinged, budget time.Duration) (error, time.Duration) {
+func pingWithin(client pinged, budget time.Duration) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	started := time.Now()
 	err := client.Ping(ctx)
-	return err, time.Since(started)
+	return time.Since(started), err
 }
 
 // The kernel completes the handshake of a connection to a listener that never

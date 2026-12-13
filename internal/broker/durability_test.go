@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kgo"
+
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
 	platformmetrics "github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 )
@@ -192,5 +194,49 @@ func TestTheReplicasBehindAnAcknowledgementAreAGauge(t *testing.T) {
 
 	if by := metricValue(t, registry, "seagull_backbone_acknowledging_replicas"); by != 2 {
 		t.Fatalf("the gauge says an acknowledged record is held by %.0f replicas, and the weakest topic holds it on 2", by)
+	}
+}
+
+func TestEveryPublisherIsAnsweredOnlyOnceEveryInSyncReplicaHoldsWhatItWrote(t *testing.T) {
+	config := Config{Brokers: []string{"127.0.0.1:9"}, Topic: stream, MaxMessageBytes: 1 << 20, ClientID: "durability-test"}
+	read := NewConsumerMetrics(platformmetrics.New("durability-test"))
+
+	for name, client := range map[string]func(*testing.T) *kgo.Client{
+		"advisories":     func(t *testing.T) *kgo.Client { return built(NewAdvisories(config))(t).client },
+		"agent findings": func(t *testing.T) *kgo.Client { return built(NewAgentFindings(config))(t).client },
+		"admissions":     func(t *testing.T) *kgo.Client { return built(NewAgents(config))(t).client },
+		"assessments":    func(t *testing.T) *kgo.Client { return built(NewAssessments(config))(t).client },
+		"audit":          func(t *testing.T) *kgo.Client { return built(NewAudit(config))(t).client },
+		"beacons":        func(t *testing.T) *kgo.Client { return built(NewBeacons(config))(t).client },
+		"detections":     func(t *testing.T) *kgo.Client { return built(NewDetections(config))(t).client },
+		"findings":       func(t *testing.T) *kgo.Client { return built(NewFindings(config))(t).client },
+		"inventory":      func(t *testing.T) *kgo.Client { return built(NewInventory(config))(t).client },
+		"events":         func(t *testing.T) *kgo.Client { return built(NewPublisher(config))(t).client },
+		"quarantine":     func(t *testing.T) *kgo.Client { return built(NewQuarantine(config, stream, read))(t).client },
+		"refusals":       func(t *testing.T) *kgo.Client { return built(NewRefusals(config))(t).client },
+		"rulesets":       func(t *testing.T) *kgo.Client { return built(NewRulesets(config))(t).client },
+		"status":         func(t *testing.T) *kgo.Client { return built(NewStatus(config))(t).client },
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := client(t)
+			defer client.Close()
+
+			if acks := client.OptValue(kgo.RequiredAcks); acks != kgo.AllISRAcks() {
+				t.Errorf("the %s publisher asks for acks %v, want every in-sync replica's (%v)", name, acks, kgo.AllISRAcks())
+			}
+			if client.OptValue(kgo.DisableIdempotentWrite) != false {
+				t.Errorf("the %s publisher writes without idempotence, so a batch it retries can land twice or out of order", name)
+			}
+		})
+	}
+}
+
+func built[P any](publisher P, err error) func(*testing.T) P {
+	return func(t *testing.T) P {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return publisher
 	}
 }

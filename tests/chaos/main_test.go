@@ -152,8 +152,9 @@ func (i *installation) prepare() error {
 
 // A production Redpanda acknowledges a record once it is on disk; the image
 // the development stack runs turns write caching on, which acknowledges from
-// memory (ADR 41). The suite fails its brokers as production brokers fail, so
-// it runs each as one.
+// memory (ADR 41), and starts without fsync. The suite fails its brokers as
+// production brokers fail, so it runs each as one: compose.chaos.yaml has each
+// sync its writes, and write caching is turned off here.
 func (i *installation) prepareBackbone(service, log string) error {
 	if said, err := i.composeOutput("exec", "-T", service, "rpk", "cluster", "config", "set", "write_caching_default", "false"); err != nil {
 		return fmt.Errorf("turn the write caching of %s off: %w\n%s", service, err, said)

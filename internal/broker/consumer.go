@@ -268,8 +268,10 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 // past what it finished. Cancelling the commit with the rest of the process
 // would replay work that was already decided on every deployment. franz-go
 // gives a commit up when it looks for the group's coordinator twice in a row on
-// a broker that is gone, as one broker of three dying makes it do, so a commit
-// that reached no broker is made again within the budget franz-go gives it.
+// a broker that is gone, as one broker of three dying makes it do, and when a
+// connection is closed before anything answers, as a proxy in front of a broker
+// still starting does, so a commit that reached no broker is made again within
+// the budget franz-go gives it.
 func (c *Consumer) commit(ctx context.Context) error {
 	err := commitAgain(ctx, c.commitAhead, unreachedCommitBudget, unreachedCommitPause)
 	if err == nil || ctx.Err() == nil {
@@ -297,7 +299,8 @@ func commitAgain(ctx context.Context, commit func(context.Context) error, within
 
 func unreached(err error) bool {
 	var dialing *net.OpError
-	return errors.As(err, &dialing) && dialing.Op == "dial"
+	var closed *kgo.ErrFirstReadEOF
+	return errors.As(err, &dialing) && dialing.Op == "dial" || errors.As(err, &closed)
 }
 
 func (c *Consumer) commitAhead(ctx context.Context) error {

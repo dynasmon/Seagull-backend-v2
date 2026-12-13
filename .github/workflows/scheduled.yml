@@ -59,7 +59,7 @@ jobs:
         run: make scan-infrastructure
 
   chaos:
-    name: what the platform keeps when its broker, its stores, its processes and the links between them fail, its broker's disk fills, or each of three brokers dies in turn
+    name: what the platform keeps when its broker, its stores, its processes and the links between them fail, its broker's disk fills, or each of three brokers dies or hangs in turn
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

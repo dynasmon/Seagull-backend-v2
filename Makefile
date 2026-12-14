@@ -32,10 +32,25 @@ CHAOS_SMALL_DISK_BROKERS ?= 127.0.0.1:29095
 CHAOS_REPLICATED_BROKERS ?= 127.0.0.1:29096,127.0.0.1:29097,127.0.0.1:29098
 CHAOS_EVENT_STORE ?= 127.0.0.1:29000
 CHAOS_ALERT_STORE ?= 127.0.0.1:25432
+CHAOS_PROFILES := --profile disk --profile replicated --profile agent
+CHAOS_SETTINGS = SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
+	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
+	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
+	SEAGULL_CHAOS_BROKERS=$(CHAOS_BROKERS) \
+	SEAGULL_CHAOS_LINKED_BROKERS=$(CHAOS_LINKED_BROKERS) \
+	SEAGULL_CHAOS_LINKED_LISTENER=$(CHAOS_LINKED_LISTENER) \
+	SEAGULL_CHAOS_SMALL_DISK_BROKERS=$(CHAOS_SMALL_DISK_BROKERS) \
+	SEAGULL_CHAOS_REPLICATED_BROKERS=$(CHAOS_REPLICATED_BROKERS) \
+	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
+	SEAGULL_CHAOS_ALERT_STORE=$(CHAOS_ALERT_STORE)
+CHAOS_AGENT_REPOSITORY ?= https://github.com/dynasmon/Seagull-agent-v2
+CHAOS_AGENT_COMMIT ?= ee95332498de21dac8d4baf7a3bcd7c90d6fedac
+CHAOS_AGENT_HOST ?= container
+CHAOS_AGENT := $(CHAOS)/agent
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-chaos test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
+        test-load test-chaos test-agent-chaos test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -50,6 +65,7 @@ help:
 	@echo "test-integration    run the data plane suites against a live Redpanda, ClickHouse and PostgreSQL"
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
 	@echo "test-chaos          build every component, fill the broker's disk, kill and hang each of three brokers in turn and fail the broker, the stores, the processes and the links between them under load, on a project of its own"
+	@echo "test-agent-chaos    install the agent of CHAOS_AGENT_COMMIT from its package in a privileged systemd container, kill it over and over while the broker hangs and then dies under this commit's gateway and event writer, and count what the platform keeps of every event; CHAOS_AGENT_HOST=runner installs it on this host as root: use a disposable host"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -126,19 +142,33 @@ test-load:
 
 test-chaos:
 	$(MAKE) build DIST=$(CHAOS)/bin
-	$(COMPOSE_CHAOS) --profile disk --profile replicated down --volumes --remove-orphans
+	$(COMPOSE_CHAOS) $(CHAOS_PROFILES) down --volumes --remove-orphans
 	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
-	SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
-	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
-	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
-	SEAGULL_CHAOS_BROKERS=$(CHAOS_BROKERS) \
-	SEAGULL_CHAOS_LINKED_BROKERS=$(CHAOS_LINKED_BROKERS) \
-	SEAGULL_CHAOS_LINKED_LISTENER=$(CHAOS_LINKED_LISTENER) \
-	SEAGULL_CHAOS_SMALL_DISK_BROKERS=$(CHAOS_SMALL_DISK_BROKERS) \
-	SEAGULL_CHAOS_REPLICATED_BROKERS=$(CHAOS_REPLICATED_BROKERS) \
-	SEAGULL_CHAOS_EVENT_STORE=$(CHAOS_EVENT_STORE) \
-	SEAGULL_CHAOS_ALERT_STORE=$(CHAOS_ALERT_STORE) \
+	$(CHAOS_SETTINGS) \
 	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...
+
+test-agent-chaos:
+	rm -rf $(CHAOS_AGENT)
+	git init --quiet $(CHAOS_AGENT)/source
+	git -C $(CHAOS_AGENT)/source fetch --quiet --depth 1 $(CHAOS_AGENT_REPOSITORY) $(CHAOS_AGENT_COMMIT)
+	git -C $(CHAOS_AGENT)/source -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+	test "$$(git -C $(CHAOS_AGENT)/source rev-parse HEAD)" = "$(CHAOS_AGENT_COMMIT)"
+	$(MAKE) -C $(CHAOS_AGENT)/source package DIST=$(CURDIR)/$(CHAOS_AGENT)/dist
+	mkdir -p $(CHAOS_AGENT)/gate
+	cp $(CHAOS_AGENT)/dist/deb/*.deb $(CHAOS_AGENT)/gate/
+	cd $(CHAOS_AGENT)/source && GOWORK=off CGO_ENABLED=0 $(GO) test -c -o $(CURDIR)/$(CHAOS_AGENT)/gate/native.test ./tests/native
+	$(MAKE) build DIST=$(CHAOS)/bin
+	$(COMPOSE_CHAOS) $(CHAOS_PROFILES) down --volumes --remove-orphans
+	$(if $(filter container,$(CHAOS_AGENT_HOST)),$(COMPOSE_CHAOS) build agent-host)
+	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
+	$(CHAOS_SETTINGS) \
+	SEAGULL_CHAOS_AGENT_GATE=$(CURDIR)/$(CHAOS_AGENT)/gate \
+	SEAGULL_CHAOS_AGENT_HOST=$(CHAOS_AGENT_HOST) \
+	SEAGULL_CHAOS_AGENT_COMMIT=$(CHAOS_AGENT_COMMIT) \
+	SEAGULL_CHAOS_AGENT_EVIDENCE=$(CURDIR)/$(CHAOS_AGENT)/evidence \
+	SEAGULL_CHAOS_COMMIT=$(REVISION) \
+	  $(GO) test -tags chaos -count=1 -timeout 30m -v \
+	  -run '^TestEveryEventAnInstalledAgentDeliversThroughItsKillsAndABrokerOutageIsKeptOnce$$' ./tests/chaos/...
 
 test-alerts:
 	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml

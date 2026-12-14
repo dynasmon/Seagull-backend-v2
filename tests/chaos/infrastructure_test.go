@@ -203,6 +203,11 @@ func (i *installation) awaitBackbone(t *testing.T, within time.Duration) {
 
 func (i *installation) admit(t *testing.T, agents []string) {
 	t.Helper()
+	i.admitInto(t, i.topics.Agents, tenant, agents)
+}
+
+func (i *installation) admitInto(t *testing.T, topic broker.Topic, owner string, agents []string) {
+	t.Helper()
 	var security broker.Security
 	if i.secured != nil {
 		var err error
@@ -212,8 +217,8 @@ func (i *installation) admit(t *testing.T, agents []string) {
 	}
 	publisher, err := broker.NewAgents(broker.Config{
 		Brokers:         strings.Split(i.brokers, ","),
-		Topic:           i.topics.Agents.Name,
-		MaxMessageBytes: i.topics.Agents.MaxMessageBytes,
+		Topic:           topic.Name,
+		MaxMessageBytes: topic.MaxMessageBytes,
 		ClientID:        "chaos-suite",
 		Security:        security,
 	})
@@ -224,7 +229,7 @@ func (i *installation) admit(t *testing.T, agents []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, id := range agents {
-		record := &agentv1.Admission{AgentId: id, TenantId: tenant, State: agent.Active.Wire(), Revision: 1}
+		record := &agentv1.Admission{AgentId: id, TenantId: owner, State: agent.Active.Wire(), Revision: 1}
 		if err := publisher.Publish(ctx, record); err != nil {
 			t.Fatalf("admit %s: %v", id, err)
 		}

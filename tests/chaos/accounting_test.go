@@ -76,7 +76,17 @@ func (i *installation) audit(t *testing.T, prefix string, f *fleet) {
 
 func (i *installation) held(t *testing.T, prefix string) map[string]int {
 	t.Helper()
-	topic := i.topics.Events.Name
+	counted := map[string]int{}
+	i.eachEvent(t, i.topics.Events.Name, func(decoded *eventv1.Event) {
+		if strings.HasPrefix(decoded.GetOrigin().GetAgentId(), prefix) {
+			counted[decoded.GetEventId()]++
+		}
+	})
+	return counted
+}
+
+func (i *installation) eachEvent(t *testing.T, topic string, each func(*eventv1.Event)) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	ends, err := kadm.NewClient(i.client(t)).ListEndOffsets(ctx, topic)
@@ -91,7 +101,6 @@ func (i *installation) held(t *testing.T, prefix string) map[string]int {
 	}
 
 	reader := i.client(t, kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
-	counted := map[string]int{}
 	for len(remaining) > 0 {
 		fetches := reader.PollFetches(ctx)
 		if ctx.Err() != nil {
@@ -105,12 +114,11 @@ func (i *installation) held(t *testing.T, prefix string) map[string]int {
 				delete(remaining, record.Partition)
 			}
 			var decoded eventv1.Event
-			if proto.Unmarshal(record.Value, &decoded) == nil && strings.HasPrefix(decoded.GetOrigin().GetAgentId(), prefix) {
-				counted[decoded.GetEventId()]++
+			if proto.Unmarshal(record.Value, &decoded) == nil {
+				each(&decoded)
 			}
 		})
 	}
-	return counted
 }
 
 func (i *installation) stored(t *testing.T, prefix string) (map[string]uint64, uint64) {

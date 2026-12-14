@@ -171,6 +171,7 @@ make test-race         # the same under the race detector
 make test-integration  # against a live Redpanda and ClickHouse, including crash, replay and rebalance
 make test-load         # ingest load scenarios
 make test-chaos        # this commit's executables under a failing or full broker, three brokers killed and hung in turn, stores, readers and links, every event, detection, alert and stored record counted
+make test-agent-chaos  # the agent this repository pins, installed from its package and killed over and over while the broker hangs and then dies, every event it delivered counted by identity
 make test-alerts       # the scrape configuration and the operational alert rules
 make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages

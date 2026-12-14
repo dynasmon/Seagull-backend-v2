@@ -76,7 +76,7 @@ networks:
 
 services:
   redpanda:
-    image: redpandadata/redpanda:v26.2.7@sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649
+    image: redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d
     command:
       - redpanda
       - start
@@ -119,7 +119,7 @@ services:
     <<: *hardening
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.44.3@sha256:4df95084ff95ba95fbe0c512f199b214a738f913fa9e23d2b5e379fffdfa62fc
+    image: clickhouse/clickhouse-server:26.8.57.3@sha256:ceb5fa97b5df91f1f4226f1150351f82146b7eec783441da8ed567c77fd76294
     restart: unless-stopped
     networks: [backbone]
     environment:

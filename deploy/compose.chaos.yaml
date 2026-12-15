@@ -113,6 +113,48 @@ services:
     ports:
       - "127.0.0.1:29098:9093"
 
+  # The host an agent's native test installs its package on and runs it from,
+  # as root and under systemd, when that host is not a disposable runner. It is
+  # privileged and on the host's network, to reach the gateway the suite runs on
+  # 127.0.0.1, so every unit that would write what the host's kernel holds (its
+  # settings, modules, binary formats, network, clock, devices) is masked. The
+  # image's policy that no package starts a service goes, as a host has none.
+  agent-host:
+    profiles: [agent]
+    image: seagull-chaos-agent-host:ubuntu-24.04
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+        RUN apt-get update \
+         && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends systemd systemd-sysv procps \
+         && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d \
+         && systemctl mask systemd-sysctl.service systemd-modules-load.service systemd-binfmt.service \
+              proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount systemd-pstore.service \
+              systemd-timesyncd.service systemd-networkd.service systemd-networkd.socket \
+              systemd-networkd-wait-online.service systemd-resolved.service systemd-udevd.service \
+              systemd-udevd-control.socket systemd-udevd-kernel.socket systemd-udev-trigger.service \
+              systemd-udev-settle.service systemd-hwdb-update.service systemd-journald-audit.socket \
+              systemd-logind.service systemd-firstboot.service systemd-hostnamed.service \
+              getty.target console-getty.service
+        STOPSIGNAL SIGRTMIN+3
+        CMD ["/sbin/init"]
+    privileged: true
+    cgroup: private
+    network_mode: host
+    restart: "no"
+    tmpfs:
+      - /run
+      - /run/lock
+    volumes:
+      - ${SEAGULL_CHAOS_AGENT_GATE:-../.local/chaos/agent/gate}:/gate:ro
+      - ${SEAGULL_CHAOS_AGENT_BACKEND:-../.local/chaos/agent/backend}:/backend
+    healthcheck:
+      test: ["CMD-SHELL", "systemctl is-system-running | grep -qE '^(running|degraded)$$'"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
   clickhouse:
     networks: [backbone, backbone-chaos]
     ports:

@@ -226,7 +226,7 @@ func TestAFindingPublishedTwiceIsKeptOnceAndOneTheContractRefusesIsQuarantined(t
 	}
 	t.Cleanup(publisher.Close)
 
-	decision := fixtures.Decision{TenantID: owner, AgentID: agentID}
+	decision := fixtures.Decision{TenantID: owner, AgentID: agentID, DecidedAt: time.Now().UTC().Truncate(time.Millisecond)}
 	malformed := fixtures.Decision{TenantID: owner, AgentID: agentID, Vulnerability: "CVE-2024-5535"}.Record()
 	malformed.GetFinding().Advised.Ecosystem = "debian:12"
 

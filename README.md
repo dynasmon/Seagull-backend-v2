@@ -9,9 +9,9 @@
 <!-- progress:start -->
 ## Backlog progress
 
-**37% to go** · 63% built · updated on 2026-12-06
+**37% to go** · 63% built · updated on 2026-12-16
 
-<img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 251 green squares for completed work and 149 grey squares for remaining work. Each square represents a quarter of a percentage point.">
+<img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 253 green squares for completed work and 147 grey squares for remaining work. Each square represents a quarter of a percentage point.">
 
 **Each square = ¼ percentage point** · Green = built · Grey = to go
 
@@ -22,7 +22,7 @@ Progress counts the backend backlog's cards, a partial card as half. The cards l
 - **Foundation** — Test harness and backtesting *(partial)*
 - **Correctness** — Judge a Store Rebuild by What It Promises a Writer
 - **Fleet visibility** — Detect Fleet Integrity Anomalies: Silence, Duplicate Identity and Tampering *(partial)*
-- **Production** — Failure Recovery and Chaos Integration Suite *(partial)* · Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
+- **Production** — Backend Soak and Load Testing *(partial)* · Production Readiness Gate *(partial)* · Persistent Sessions and a Live Policy · Reference Deployment and Its Security Posture · Highly Available Stores · Backup, Restore and Disaster Recovery · Retention, Tiering and Data Subject Requests · Tenant Lifecycle and Quotas · Bound What an Update Package Costs the Control Plane
 - **Linux SIEM** — Decide How a New Event Class Enters the Platform · Process Execution Events · Privilege and Account Management Events · File Integrity Events · Network Connection and DNS Events · Rule Language: Address Ranges, Distinct Counts and Reference Lists · Correlate Across Agents by Repartitioning on the Group Key · Backtest a Ruleset Against Recorded Telemetry · Detection Content Library and ATT&CK Coverage · Hunt Analytics and Investigative Indexes · Alert Tuning as a Published, Audited Document
 - **SOC and operator identity** — Federated Operator Identity and the Browser-Facing API · Service Accounts and API Tokens for Integrations · Case Management · Notifications and Outbound Integrations · Saved and Scheduled Searches
 - **Fleet management** — Signed Agent Policy Service *(partial)* · Agent Release Distribution and Staged Rollout *(partial)*
@@ -178,6 +178,11 @@ make vulncheck         # known vulnerabilities in linked packages
 make gosec             # static security rules
 make scan-images       # fixable high or critical vulnerabilities in built images
 ```
+
+The chaos suites fail this commit's executables from outside and judge every
+failure by what the platform kept of each record, counted by its identity. They
+run every day and by hand, never as a check a merge waits for.
+[ADR 65](docs/decisions/0065-recovery-is-proven-on-the-executables-a-commit-builds-and-judged-by-what-the-platform-kept.md)
 
 ## Delivery
 

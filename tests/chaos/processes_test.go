@@ -389,6 +389,18 @@ func (b *logBook) events(message string) []map[string]any {
 	return found
 }
 
+func (b *logBook) runsSaying(message string) map[int]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	said := map[int]bool{}
+	for _, entry := range b.entries {
+		if entry.event != nil && entry.event["msg"] == message {
+			said[entry.run] = true
+		}
+	}
+	return said
+}
+
 func (b *logBook) sequence(message string, steps ...func(map[string]any) bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -179,6 +179,11 @@ make gosec             # static security rules
 make scan-images       # fixable high or critical vulnerabilities in built images
 ```
 
+The chaos suites fail this commit's executables from outside and judge every
+failure by what the platform kept of each record, counted by its identity. They
+run every day and by hand, never as a check a merge waits for.
+[ADR 65](docs/decisions/0065-recovery-is-proven-on-the-executables-a-commit-builds-and-judged-by-what-the-platform-kept.md)
+
 ## Delivery
 
 `main` takes a change only through a pull request every job passed. Images are

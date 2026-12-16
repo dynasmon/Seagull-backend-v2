@@ -315,7 +315,7 @@ func TestEveryComponentReadsAndWritesWhatItsCodeDoesAsItself(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = writer.Close() })
 		verified(t, writer)
-		decided := fixtures.Decision{TenantID: owner, AgentID: agentID}
+		decided := fixtures.Decision{TenantID: owner, AgentID: agentID, DecidedAt: at}
 		keepFindings(t, writer, decided.Record(), decided.Assessment(1, 0))
 	})
 	t.Run("vulnerability-matcher", func(t *testing.T) {

@@ -25,6 +25,7 @@ type tapped struct {
 	id        string
 	rule      string
 	sources   []string
+	message   proto.Message
 }
 
 // Everything published to one topic, read from its start by a reader of the

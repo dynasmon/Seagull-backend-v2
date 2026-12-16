@@ -33,6 +33,8 @@ CHAOS_REPLICATED_BROKERS ?= 127.0.0.1:29096,127.0.0.1:29097,127.0.0.1:29098
 CHAOS_EVENT_STORE ?= 127.0.0.1:29000
 CHAOS_ALERT_STORE ?= 127.0.0.1:25432
 CHAOS_PROFILES := --profile disk --profile replicated --profile agent
+CHAOS_RUN ?=
+CHAOS_SKIP ?=
 CHAOS_SETTINGS = SEAGULL_CHAOS_BINARIES=$(CURDIR)/$(CHAOS)/bin \
 	SEAGULL_CHAOS_LOGS=$(CURDIR)/$(CHAOS)/logs \
 	SEAGULL_CHAOS_COMPOSE="$(COMPOSE_CHAOS)" \
@@ -145,7 +147,7 @@ test-chaos:
 	$(COMPOSE_CHAOS) $(CHAOS_PROFILES) down --volumes --remove-orphans
 	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
 	$(CHAOS_SETTINGS) \
-	  $(GO) test -tags chaos -count=1 -timeout 45m -v ./tests/chaos/...
+	  $(GO) test -tags chaos -count=1 -timeout 60m -v -run '$(CHAOS_RUN)' -skip '$(CHAOS_SKIP)' ./tests/chaos/...
 
 test-agent-chaos:
 	rm -rf $(CHAOS_AGENT)

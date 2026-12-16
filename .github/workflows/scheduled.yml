@@ -59,9 +59,23 @@ jobs:
         run: make scan-infrastructure
 
   chaos:
-    name: what the platform keeps when its broker, its stores, its processes and the links between them fail, its broker's disk fills, or each of three brokers dies or hangs in turn
+    name: ${{ matrix.shard.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - id: paths
+            name: what the platform keeps when its broker, its stores, its processes and the links between them fail, its broker's disk fills, or each of three brokers dies or hangs in turn
+            step: fail the broker, the stores and the readers under load and count every event, detection, alert and stored record by identity
+            split: CHAOS_SKIP
+          - id: owners
+            name: what every store writer, the vulnerability matcher and the fleet judge keep when each is killed in the middle of its work
+            step: kill every store writer and both deciders between what they do and what they record of it, and count every record, finding and silence by identity
+            split: CHAOS_RUN
+    env:
+      OWNERS: TestEveryStoreWriterKilledBetweenItsWriteAndItsCommitKeepsEveryRecordOnce|TestAVulnerabilityMatcherKilledBetweenPublishingAndCommittingDecidesEveryAssetOnce|TestAFleetJudgeKilledAfterItDecidesNamesEverySilenceOnceAndClosesItWhenItsAgentReports
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -78,12 +92,14 @@ jobs:
             sleep "$((attempt * 15))"
             attempt="$((attempt + 1))"
           done
-      - name: fail the broker, the stores and the readers under load and count every event, detection, alert and stored record by identity
-        run: make test-chaos
+      - name: ${{ matrix.shard.step }}
+        env:
+          SPLIT: ${{ matrix.shard.split }}
+        run: make test-chaos "$SPLIT=$OWNERS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
         with:
-          name: chaos-process-logs
+          name: chaos-process-logs-${{ matrix.shard.id }}
           path: .local/chaos/logs
           if-no-files-found: ignore
           retention-days: 30

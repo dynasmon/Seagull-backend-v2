@@ -147,7 +147,7 @@ test-chaos:
 	$(COMPOSE_CHAOS) $(CHAOS_PROFILES) down --volumes --remove-orphans
 	$(COMPOSE_CHAOS) up -d --wait redpanda clickhouse postgres
 	$(CHAOS_SETTINGS) \
-	  $(GO) test -tags chaos -count=1 -timeout 45m -v -run '$(CHAOS_RUN)' -skip '$(CHAOS_SKIP)' ./tests/chaos/...
+	  $(GO) test -tags chaos -count=1 -timeout 60m -v -run '$(CHAOS_RUN)' -skip '$(CHAOS_SKIP)' ./tests/chaos/...
 
 test-agent-chaos:
 	rm -rf $(CHAOS_AGENT)

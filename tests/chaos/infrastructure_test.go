@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,15 @@ func (i *installation) alertStore() map[string]string {
 		"SEAGULL_ALERT_STORE_USER":     alertUser,
 		"SEAGULL_ALERT_STORE_PASSWORD": alertPassword,
 		"SEAGULL_ALERT_STORE_SSLMODE":  "disable",
+	}
+}
+
+func (i *installation) storeFor(prefix, component string) map[string]string {
+	return map[string]string{
+		prefix + "_ADDRESS":       i.store,
+		prefix + "_DATABASE":      storeDatabase,
+		prefix + "_PASSWORD_FILE": filepath.Join(i.principals, component),
+		prefix + "_TLS":           "false",
 	}
 }
 
@@ -208,20 +218,7 @@ func (i *installation) admit(t *testing.T, agents []string) {
 
 func (i *installation) admitInto(t *testing.T, topic broker.Topic, owner string, agents []string) {
 	t.Helper()
-	var security broker.Security
-	if i.secured != nil {
-		var err error
-		if security, err = i.secured.security(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	publisher, err := broker.NewAgents(broker.Config{
-		Brokers:         strings.Split(i.brokers, ","),
-		Topic:           topic.Name,
-		MaxMessageBytes: topic.MaxMessageBytes,
-		ClientID:        "chaos-suite",
-		Security:        security,
-	})
+	publisher, err := broker.NewAgents(i.publishing(t, topic))
 	if err != nil {
 		t.Fatalf("build an admission publisher: %v", err)
 	}
@@ -233,6 +230,24 @@ func (i *installation) admitInto(t *testing.T, topic broker.Topic, owner string,
 		if err := publisher.Publish(ctx, record); err != nil {
 			t.Fatalf("admit %s: %v", id, err)
 		}
+	}
+}
+
+func (i *installation) publishing(t *testing.T, topic broker.Topic) broker.Config {
+	t.Helper()
+	var security broker.Security
+	if i.secured != nil {
+		var err error
+		if security, err = i.secured.security(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return broker.Config{
+		Brokers:         strings.Split(i.brokers, ","),
+		Topic:           topic.Name,
+		MaxMessageBytes: topic.MaxMessageBytes,
+		ClientID:        "chaos-suite",
+		Security:        security,
 	}
 }
 

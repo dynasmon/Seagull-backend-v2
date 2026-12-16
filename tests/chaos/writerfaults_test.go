@@ -162,12 +162,7 @@ func startWriterPath(t *testing.T, i *installation, writer storeWriter) *writerP
 		inspect:    i.inspector(t),
 		left:       map[string]map[string][]uint64{},
 	}
-	maps.Copy(settings, map[string]string{
-		writer.store + "_ADDRESS":       i.store,
-		writer.store + "_DATABASE":      storeDatabase,
-		writer.store + "_PASSWORD_FILE": filepath.Join(i.principals, writer.component),
-		writer.store + "_TLS":           "false",
-	})
+	maps.Copy(settings, i.storeFor(writer.store, writer.component))
 	if writer.settings != nil {
 		maps.Copy(settings, writer.settings(t))
 	}

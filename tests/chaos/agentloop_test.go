@@ -46,7 +46,9 @@ const (
 // run by systemd, delivers to this commit's gateway and event writer while its
 // native test kills it over and over and the suite hangs the broker and then
 // kills it. A batch the gateway refused at its budget lands once the broker
-// wakes and is sent again, so the backbone holds some events twice. Every
+// wakes, though seconds later and ahead of anything published after it, so the
+// suite kills the broker only once the backbone took a write again; the agent
+// sends that batch again, and the backbone holds some events twice. Every
 // outcome the test had sshd decide is counted by the identity of its event: on
 // the backbone at least once, and kept once by the store.
 func TestEveryEventAnInstalledAgentDeliversThroughItsKillsAndABrokerOutageIsKeptOnce(t *testing.T) {
@@ -322,6 +324,7 @@ func (l *agentLoop) outage(t *testing.T) (time.Time, time.Time) {
 	time.Sleep(time.Until(stopped.Add(hungOutage)))
 	l.Compose(t, "unpause", "redpanda")
 	l.AwaitBackbone(t, 2*time.Minute)
+	l.awaitTaken(t, l.ends(t, l.own.Events.Name), time.Minute)
 	l.Compose(t, "kill", "redpanda")
 	l.heal(t, "start", "redpanda")
 	time.Sleep(shortOutage)
@@ -332,6 +335,24 @@ func (l *agentLoop) outage(t *testing.T) (time.Time, time.Time) {
 		t.Fatal(err)
 	}
 	return stopped, started
+}
+
+func (l *agentLoop) awaitTaken(t *testing.T, held map[int32]int64, within time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	taken := harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
+		listed, err := l.admin.ListEndOffsets(ctx, l.own.Events.Name)
+		if err != nil {
+			return false
+		}
+		grown := false
+		listed.Each(func(end kadm.ListedOffset) { grown = grown || (end.Err == nil && end.Offset > held[end.Partition]) })
+		return grown
+	})
+	if !taken {
+		t.Fatalf("the backbone took no event of the agent's within %s of the broker waking, past %v", within, held)
+	}
 }
 
 type agentReport struct {

@@ -46,8 +46,8 @@ func (p *detectionPath) audit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, engine := range p.engines {
-		if engine.book.sequence("detection_state_at_capacity") {
-			t.Errorf("%s logged detection_state_at_capacity: the fleet outgrew the state an engine holds, and a decision missing for that says nothing of the fault", engine.name)
+		if engine.Book.Sequence("detection_state_at_capacity") {
+			t.Errorf("%s logged detection_state_at_capacity: the fleet outgrew the state an engine holds, and a decision missing for that says nothing of the fault", engine.Name)
 		}
 	}
 
@@ -113,7 +113,7 @@ func (p *detectionPath) storedOnce(t *testing.T, named map[string]decision) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	rows, err := p.inspector(t).Query(ctx,
+	rows, err := p.Inspector(t).Query(ctx,
 		"SELECT detection_id, count() FROM security_detections FINAL WHERE tenant_id = ? AND startsWith(agent_id, ?) GROUP BY detection_id",
 		tenant, p.prefix)
 	if err != nil {
@@ -139,7 +139,7 @@ func (p *detectionPath) raisedOnce(t *testing.T, named map[string]decision) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	store := p.alertInspector(t)
+	store := p.AlertInspector(t)
 	rows, err := store.Query(ctx,
 		"SELECT o.detection_id, count(*) FROM alert_occurrences o JOIN alerts a ON a.alert_id = o.alert_id WHERE starts_with(a.agent_id, $1) GROUP BY o.detection_id",
 		p.prefix)

@@ -16,6 +16,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 )
 
 const (
@@ -34,10 +35,10 @@ type detectionPath struct {
 	prefix          string
 	backbone        map[string]string
 	own             broker.Topology
-	gateway         *process
-	engines         []*process
-	detectionWriter *process
-	alertWriter     *process
+	gateway         *harness.Process
+	engines         []*harness.Process
+	detectionWriter *harness.Process
+	alertWriter     *harness.Process
 	fleet           *fleet
 	progress        int
 	admitted        *tap
@@ -54,33 +55,33 @@ func startDetectionPathOn(t *testing.T, i *installation, scenario string, engine
 	t.Helper()
 	backbone, own := i.scenarioBackbone(t, scenario)
 	path := &detectionPath{
-		watch:    watch{installation: i, admin: kadm.NewClient(i.client(t))},
-		prefix:   fmt.Sprintf("c%s-%s-", i.run, scenario),
+		watch:    watch{installation: i, admin: kadm.NewClient(i.Client(t))},
+		prefix:   fmt.Sprintf("c%s-%s-", i.Run, scenario),
 		backbone: backbone,
 		own:      own,
 		poisoned: map[string][]position{},
 	}
 	agents := spreadAgents(t, path.prefix, own.Events)
 	path.progress = batchesOfProgress * eventsPerBatch * len(agents)
-	i.admit(t, agents)
+	i.Admit(t, agents)
 
 	rules, err := filepath.Abs(filepath.Join("testdata", "rules"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := freeAddress(t)
+	address := harness.FreeAddress(t)
 	path.gateway = i.launchGateway(t, address, backbone)
 	for n := range engines {
 		settings := maps.Clone(backbone)
 		settings["SEAGULL_DETECTION_RULES"] = rules
-		path.engines = append(path.engines, i.launchAs(t, fmt.Sprintf("analysis-engine-%d", n+1), "analysis-engine", settings))
+		path.engines = append(path.engines, i.LaunchAs(t, fmt.Sprintf("analysis-engine-%d", n+1), "analysis-engine", settings))
 	}
-	path.gateway.awaitReady(t, time.Minute)
+	path.gateway.AwaitReady(t, time.Minute)
 	for _, engine := range path.engines {
-		engine.awaitReady(t, time.Minute)
+		engine.AwaitReady(t, time.Minute)
 	}
 
-	path.fleet = startFleet(t, i.authority, "https://"+address, agents, detectionPace)
+	path.fleet = startFleet(t, i.Authority, "https://"+address, agents, detectionPace)
 	path.fleet.awaitProgress(t, path.progress, time.Minute)
 	path.everyPartitionCarriesEvents(t)
 	return path
@@ -96,15 +97,15 @@ func startAlertPathOn(t *testing.T, i *installation, scenario string, engines in
 	path := startDetectionPathOn(t, i, scenario, engines)
 	path.admitted = path.startTap(t, path.own.Events.Name, readEvent)
 	path.decided = path.startTap(t, path.own.Detections.Name, readDetection)
-	path.detectionWriter = path.launch(t, detectionWriter, path.withScenario(map[string]string{
-		"SEAGULL_DETECTION_STORE_ADDRESS":       path.store,
-		"SEAGULL_DETECTION_STORE_DATABASE":      storeDatabase,
-		"SEAGULL_DETECTION_STORE_PASSWORD_FILE": filepath.Join(path.principals, detectionWriter),
+	path.detectionWriter = path.Launch(t, detectionWriter, path.withScenario(map[string]string{
+		"SEAGULL_DETECTION_STORE_ADDRESS":       path.Store,
+		"SEAGULL_DETECTION_STORE_DATABASE":      harness.StoreDatabase,
+		"SEAGULL_DETECTION_STORE_PASSWORD_FILE": filepath.Join(path.Principals, detectionWriter),
 		"SEAGULL_DETECTION_STORE_TLS":           "false",
 	}))
-	path.alertWriter = path.launch(t, alertWriter, path.withScenario(path.alertStore()))
-	path.detectionWriter.awaitReady(t, time.Minute)
-	path.alertWriter.awaitReady(t, time.Minute)
+	path.alertWriter = path.Launch(t, alertWriter, path.withScenario(path.AlertStore()))
+	path.detectionWriter.AwaitReady(t, time.Minute)
+	path.alertWriter.AwaitReady(t, time.Minute)
 	return path
 }
 
@@ -201,7 +202,7 @@ func (p *detectionPath) awaitShared(t *testing.T, members int, within time.Durat
 	defer cancel()
 	var seen [][]int32
 	var failure error
-	shared := awaitCondition(ctx, 500*time.Millisecond, func() bool {
+	shared := harness.AwaitCondition(ctx, 500*time.Millisecond, func() bool {
 		seen, failure = p.membership(ctx)
 		if failure != nil || len(seen) != members {
 			return false
@@ -223,12 +224,12 @@ func (p *detectionPath) awaitShared(t *testing.T, members int, within time.Durat
 	}
 }
 
-func (p *detectionPath) held(t *testing.T, engine *process) int {
+func (p *detectionPath) held(t *testing.T, engine *harness.Process) int {
 	t.Helper()
-	return int(engine.metric(t, "seagull_backbone_partitions_held", map[string]string{"topic": p.own.Events.Name}))
+	return int(engine.Metric(t, "seagull_backbone_partitions_held", map[string]string{"topic": p.own.Events.Name}))
 }
 
-func (p *detectionPath) busiest(t *testing.T) *process {
+func (p *detectionPath) busiest(t *testing.T) *harness.Process {
 	t.Helper()
 	busiest := p.engines[0]
 	for _, engine := range p.engines[1:] {
@@ -254,19 +255,19 @@ func (p *detectionPath) heldIsWhatTheGroupGave(t *testing.T, within time.Duratio
 	var said, given []int
 	var lagged map[int64][]lagReading
 	var failure error
-	agreed := awaitCondition(ctx, time.Second, func() bool {
+	agreed := harness.AwaitCondition(ctx, time.Second, func() bool {
 		said, given, lagged, failure = nil, nil, map[int64][]lagReading{}, nil
 		for _, engine := range p.engines {
 			said = append(said, p.held(t, engine))
-			samples, err := engine.samples("seagull_backbone_consumer_lag_records")
+			samples, err := engine.Samples("seagull_backbone_consumer_lag_records")
 			if err != nil {
 				failure = err
 				return false
 			}
 			for _, sampled := range samples {
-				partition, err := strconv.ParseInt(sampled.labels["partition"], 10, 32)
-				if err == nil && sampled.labels["topic"] == p.own.Events.Name {
-					lagged[partition] = append(lagged[partition], lagReading{engine: engine.name, lag: sampled.value})
+				partition, err := strconv.ParseInt(sampled.Labels["partition"], 10, 32)
+				if err == nil && sampled.Labels["topic"] == p.own.Events.Name {
+					lagged[partition] = append(lagged[partition], lagReading{engine: engine.Name, lag: sampled.Value})
 				}
 			}
 		}
@@ -296,20 +297,20 @@ func (p *detectionPath) heldIsWhatTheGroupGave(t *testing.T, within time.Duratio
 	}
 }
 
-func (p *detectionPath) countedTheSessionItLost(t *testing.T, engine *process, held int) {
+func (p *detectionPath) countedTheSessionItLost(t *testing.T, engine *harness.Process, held int) {
 	t.Helper()
-	lost := engine.metric(t, "seagull_backbone_partitions_moved_total", map[string]string{"topic": p.own.Events.Name, "movement": "lost"})
+	lost := engine.Metric(t, "seagull_backbone_partitions_moved_total", map[string]string{"topic": p.own.Events.Name, "movement": "lost"})
 	if lost != float64(held) {
-		t.Errorf("%s counted %v partitions of %s lost with its session, want the %d it held", engine.name, lost, p.own.Events.Name, held)
+		t.Errorf("%s counted %v partitions of %s lost with its session, want the %d it held", engine.Name, lost, p.own.Events.Name, held)
 	}
 	for _, series := range []string{"seagull_backbone_fetch_errors_total", "seagull_backbone_consumer_lag_records"} {
-		samples, err := engine.samples(series)
+		samples, err := engine.Samples(series)
 		if err != nil {
-			t.Fatalf("read %s from %s: %v", series, engine.name, err)
+			t.Fatalf("read %s from %s: %v", series, engine.Name, err)
 		}
 		for _, sampled := range samples {
-			if sampled.labels["topic"] == "" {
-				t.Errorf("%s exports %s%v = %v for a topic with no name", engine.name, series, sampled.labels, sampled.value)
+			if sampled.Labels["topic"] == "" {
+				t.Errorf("%s exports %s%v = %v for a topic with no name", engine.Name, series, sampled.Labels, sampled.Value)
 			}
 		}
 	}
@@ -323,11 +324,11 @@ func TestAnEngineFrozenPastItsSessionHoldsOnlyWhatTheGroupGivesItBack(t *testing
 	path.caughtUp(t, engineGroup, path.own.Events.Name, 2*time.Minute)
 	frozen := path.busiest(t)
 	held := path.held(t, frozen)
-	if !frozen.freeze() {
-		t.Fatalf("%s was not running when it was to be frozen", frozen.name)
+	if !frozen.Freeze() {
+		t.Fatalf("%s was not running when it was to be frozen", frozen.Name)
 	}
 	path.awaitShared(t, len(path.engines)-1, 2*time.Minute)
-	frozen.thaw()
+	frozen.Thaw()
 	path.awaitShared(t, len(path.engines), 2*time.Minute)
 
 	path.fleet.release()
@@ -335,8 +336,8 @@ func TestAnEngineFrozenPastItsSessionHoldsOnlyWhatTheGroupGivesItBack(t *testing
 	path.fleet.finish(t, 3*time.Minute)
 	path.caughtUp(t, engineGroup, path.own.Events.Name, 3*time.Minute)
 
-	if starts, exits := frozen.runs(); starts != 1 {
-		t.Fatalf("%s was started %d times (%v), so it never ran on past the session it lost", frozen.name, starts, exits)
+	if starts, exits := frozen.Runs(); starts != 1 {
+		t.Fatalf("%s was started %d times (%v), so it never ran on past the session it lost", frozen.Name, starts, exits)
 	}
 	path.heldIsWhatTheGroupGave(t, time.Minute)
 	path.countedTheSessionItLost(t, frozen, held)

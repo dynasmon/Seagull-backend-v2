@@ -5,8 +5,6 @@ package chaos_test
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +23,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/devpki"
 	"github.com/dynasmon/Seagull-backend-v2/internal/ingest"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 	ingestv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/ingest/v1"
 )
@@ -95,7 +94,7 @@ func startFleet(t *testing.T, authority *devpki.Authority, address string, agent
 	for _, id := range agents {
 		started.agents = append(started.agents, &fleetAgent{
 			id:      id,
-			client:  agentClient(t, authority, id),
+			client:  harness.AgentClient(t, authority, id),
 			answers: map[string]int{},
 			refused: map[string]map[string]bool{},
 		})
@@ -112,29 +111,6 @@ func startFleet(t *testing.T, authority *devpki.Authority, address string, agent
 		}
 	})
 	return started
-}
-
-func agentClient(t *testing.T, authority *devpki.Authority, id string) *http.Client {
-	t.Helper()
-	issued, err := authority.IssueClient(id, 24*time.Hour)
-	if err != nil {
-		t.Fatalf("issue the certificate of %s: %v", id, err)
-	}
-	keypair, err := tls.X509KeyPair(issued.CertificatePEM, issued.PrivateKeyPEM)
-	if err != nil {
-		t.Fatalf("load the certificate of %s: %v", id, err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(authority.Material().CertificatePEM) {
-		t.Fatal("the chaos authority certificate is unusable")
-	}
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig:     &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{keypair}, MinVersion: tls.VersionTLS13},
-			MaxIdleConnsPerHost: 2,
-		},
-	}
 }
 
 func (a *fleetAgent) run(ctx context.Context, f *fleet) {
@@ -332,7 +308,7 @@ func (f *fleet) awaitProgress(t *testing.T, events int, within time.Duration) {
 	from, _ := f.acknowledgedEvents()
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	progressed := awaitCondition(ctx, 100*time.Millisecond, func() bool {
+	progressed := harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
 		now, _ := f.acknowledgedEvents()
 		return now-from >= events || f.failures() != nil
 	})
@@ -352,7 +328,7 @@ func (f *fleet) awaitEachAnswered(t *testing.T, code string, within time.Duratio
 	before := f.answeredEach(code)
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	answered := awaitCondition(ctx, 100*time.Millisecond, func() bool {
+	answered := harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
 		for n, count := range f.answeredEach(code) {
 			if count == before[n] {
 				return f.failures() != nil
@@ -404,7 +380,7 @@ func (f *fleet) hold(t *testing.T, within time.Duration) {
 	f.holding.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	rested := awaitCondition(ctx, 50*time.Millisecond, func() bool {
+	rested := harness.AwaitCondition(ctx, 50*time.Millisecond, func() bool {
 		for _, member := range f.agents {
 			if !member.resting.Load() {
 				return f.failures() != nil

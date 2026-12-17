@@ -26,7 +26,7 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersHangingInTurnUnderLoad(
 	path, _ := startEventPathOn(t, cluster, "rht", unlinked)
 
 	for n, replica := range replicas {
-		cluster.compose(t, "pause", replica)
+		cluster.Compose(t, "pause", replica)
 		cluster.heal(t, "unpause", replica)
 		paused := time.Now()
 		for range 2 {
@@ -35,7 +35,7 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersHangingInTurnUnderLoad(
 		t.Logf("with %s hung, every agent was acknowledged twice within %s", replica, time.Since(paused).Round(time.Millisecond))
 		time.Sleep(time.Until(paused.Add(hungOutage)))
 		path.fleet.awaitProgress(t, steadyEvents, time.Minute)
-		cluster.compose(t, "unpause", replica)
+		cluster.Compose(t, "unpause", replica)
 		resumed := time.Now()
 		cluster.awaitWhole(t, replicas[(n+1)%len(replicas)], wholeBound)
 		t.Logf("%s answered again and the cluster was whole within %s", replica, time.Since(resumed).Round(time.Millisecond))

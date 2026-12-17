@@ -17,6 +17,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 )
 
@@ -77,7 +78,7 @@ func (i *installation) audit(t *testing.T, prefix string, f *fleet) {
 func (i *installation) held(t *testing.T, prefix string) map[string]int {
 	t.Helper()
 	counted := map[string]int{}
-	i.eachEvent(t, i.topics.Events.Name, func(decoded *eventv1.Event) {
+	i.eachEvent(t, i.Topics.Events.Name, func(decoded *eventv1.Event) {
 		if strings.HasPrefix(decoded.GetOrigin().GetAgentId(), prefix) {
 			counted[decoded.GetEventId()]++
 		}
@@ -89,7 +90,7 @@ func (i *installation) eachEvent(t *testing.T, topic string, each func(*eventv1.
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	ends, err := kadm.NewClient(i.client(t)).ListEndOffsets(ctx, topic)
+	ends, err := kadm.NewClient(i.Client(t)).ListEndOffsets(ctx, topic)
 	if err != nil || ends.Error() != nil {
 		t.Fatalf("list the end of %s: %v %v", topic, err, ends.Error())
 	}
@@ -100,7 +101,7 @@ func (i *installation) eachEvent(t *testing.T, topic string, each func(*eventv1.
 		}
 	}
 
-	reader := i.client(t, kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	reader := i.Client(t, kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	for len(remaining) > 0 {
 		fetches := reader.PollFetches(ctx)
 		if ctx.Err() != nil {
@@ -123,7 +124,7 @@ func (i *installation) eachEvent(t *testing.T, topic string, each func(*eventv1.
 
 func (i *installation) stored(t *testing.T, prefix string) (map[string]uint64, uint64) {
 	t.Helper()
-	inspect := i.inspector(t)
+	inspect := i.Inspector(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -158,15 +159,15 @@ func (i *installation) stored(t *testing.T, prefix string) (map[string]uint64, u
 
 // The writer's group has committed the end of every partition, and the writer
 // says so itself: its lag in records is zero.
-func (i *installation) settle(t *testing.T, writer *process, within time.Duration) {
+func (i *installation) settle(t *testing.T, writer *harness.Process, within time.Duration) {
 	t.Helper()
-	i.caughtUp(t, writerGroup, i.topics.Events.Name, within)
+	i.caughtUp(t, writerGroup, i.Topics.Events.Name, within)
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	var lag float64
 	var failure error
-	said := awaitCondition(ctx, time.Second, func() bool {
-		lag, failure = writer.read("seagull_backbone_consumer_lag_records", map[string]string{"topic": i.topics.Events.Name})
+	said := harness.AwaitCondition(ctx, time.Second, func() bool {
+		lag, failure = writer.Read("seagull_backbone_consumer_lag_records", map[string]string{"topic": i.Topics.Events.Name})
 		return failure == nil && lag == 0
 	})
 	if !said {
@@ -176,11 +177,11 @@ func (i *installation) settle(t *testing.T, writer *process, within time.Duratio
 
 func (i *installation) caughtUp(t *testing.T, group, topic string, within time.Duration) {
 	t.Helper()
-	admin := kadm.NewClient(i.client(t))
+	admin := kadm.NewClient(i.Client(t))
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	behind := ""
-	settled := awaitCondition(ctx, time.Second, func() bool {
+	settled := harness.AwaitCondition(ctx, time.Second, func() bool {
 		behind = i.behind(ctx, admin, group, topic)
 		return behind == ""
 	})
@@ -215,7 +216,7 @@ func (i *installation) behind(ctx context.Context, admin *kadm.Client, group, to
 }
 
 func (i *installation) committed(ctx context.Context, admin *kadm.Client) (map[int32]int64, error) {
-	return i.positions(ctx, admin, writerGroup, i.topics.Events.Name)
+	return i.positions(ctx, admin, writerGroup, i.Topics.Events.Name)
 }
 
 func (i *installation) positions(ctx context.Context, admin *kadm.Client, group, topic string) (map[int32]int64, error) {

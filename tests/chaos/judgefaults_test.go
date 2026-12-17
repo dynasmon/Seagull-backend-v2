@@ -21,6 +21,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
 	"github.com/dynasmon/Seagull-backend-v2/internal/listening"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
 )
 
@@ -55,7 +56,7 @@ func TestAFleetJudgeKilledAfterItDecidesNamesEverySilenceOnceAndClosesItWhenItsA
 	fleet.killJudge(t)
 	fleet.awaitClosed(t, "g")
 
-	if !fleet.judge.freeze() {
+	if !fleet.judge.Freeze() {
 		t.Fatal("the fleet judge was not running when it was to be frozen")
 	}
 	fleet.returns(t, "b")
@@ -83,7 +84,7 @@ type reporter struct {
 type judgedFleet struct {
 	watch
 	prefix    string
-	judge     *process
+	judge     *harness.Process
 	decided   *tap
 	status    *broker.Status
 	beacons   *broker.Beacons
@@ -99,20 +100,20 @@ type judgedFleet struct {
 
 func startJudgedFleet(t *testing.T, i *installation) *judgedFleet {
 	t.Helper()
-	settings := i.backboneOfItsOwn(t, "fj", map[string]string{
+	settings := i.BackboneOfItsOwn(t, "fj", map[string]string{
 		"SEAGULL_BACKBONE_STATUS_TOPIC":         "status",
 		"SEAGULL_BACKBONE_AGENTS_TOPIC":         "agents",
 		"SEAGULL_BACKBONE_GATEWAYS_TOPIC":       "gateways",
 		"SEAGULL_BACKBONE_AGENT_FINDINGS_TOPIC": "agent-findings",
 		"SEAGULL_BACKBONE_REFUSALS_TOPIC":       "refusals",
 	})
-	topology, err := topologyOf(settings)
+	topology, err := harness.TopologyOf(settings)
 	if err != nil {
 		t.Fatalf("declare the topics of the fleet judge: %v", err)
 	}
 	fleet := &judgedFleet{
-		watch:  watch{installation: i, admin: kadm.NewClient(i.client(t))},
-		prefix: fmt.Sprintf("c%s-fj-", i.run),
+		watch:  watch{installation: i, admin: kadm.NewClient(i.Client(t))},
+		prefix: fmt.Sprintf("c%s-fj-", i.Run),
 		agents: map[string]*reporter{},
 		quit:   make(chan struct{}),
 		done:   make(chan struct{}),
@@ -124,13 +125,13 @@ func startJudgedFleet(t *testing.T, i *installation) *judgedFleet {
 		fleet.agents[id] = &reporter{id: id, installation: id + "-installation", boot: id + "-boot", started: began, reporting: true}
 		admitted = append(admitted, id)
 	}
-	i.admitInto(t, topology.Agents, tenant, admitted)
+	i.AdmitInto(t, topology.Agents, tenant, admitted)
 
-	if fleet.status, err = broker.NewStatus(i.publishing(t, topology.Status)); err != nil {
+	if fleet.status, err = broker.NewStatus(i.Publishing(t, topology.Status)); err != nil {
 		t.Fatalf("build a status publisher: %v", err)
 	}
 	t.Cleanup(fleet.status.Close)
-	if fleet.beacons, err = broker.NewBeacons(i.publishing(t, topology.Gateways)); err != nil {
+	if fleet.beacons, err = broker.NewBeacons(i.Publishing(t, topology.Gateways)); err != nil {
 		t.Fatalf("build a beacon publisher: %v", err)
 	}
 	t.Cleanup(fleet.beacons.Close)
@@ -138,8 +139,8 @@ func startJudgedFleet(t *testing.T, i *installation) *judgedFleet {
 
 	go fleet.run()
 	t.Cleanup(fleet.ended)
-	fleet.judge = i.launch(t, string(broker.FleetJudge), settings)
-	fleet.judge.awaitReady(t, time.Minute)
+	fleet.judge = i.Launch(t, string(broker.FleetJudge), settings)
+	fleet.judge.AwaitReady(t, time.Minute)
 	fleet.awaitListening(t)
 	return fleet
 }
@@ -256,7 +257,7 @@ func (f *judgedFleet) awaitOpened(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), silence+2*time.Minute)
 	defer cancel()
-	opened := awaitCondition(ctx, time.Second, func() bool {
+	opened := harness.AwaitCondition(ctx, time.Second, func() bool {
 		silent := map[string]bool{}
 		for _, decided := range f.decisions() {
 			if decided.GetState() == agentv1.Finding_STATE_OPEN {
@@ -275,7 +276,7 @@ func (f *judgedFleet) awaitClosed(t *testing.T, letter string) {
 	id := f.prefix + letter
 	ctx, cancel := context.WithTimeout(context.Background(), closedWithin)
 	defer cancel()
-	closed := awaitCondition(ctx, 250*time.Millisecond, func() bool {
+	closed := harness.AwaitCondition(ctx, 250*time.Millisecond, func() bool {
 		return slices.ContainsFunc(f.decisions(), func(decided *agentv1.Finding) bool {
 			return decided.GetAgentId() == id && decided.GetState() == agentv1.Finding_STATE_CLOSED
 		})
@@ -290,14 +291,14 @@ func (f *judgedFleet) awaitClosed(t *testing.T, letter string) {
 
 func (f *judgedFleet) killJudge(t *testing.T) {
 	t.Helper()
-	starts, _ := f.judge.runs()
-	f.judge.kill(t)
+	starts, _ := f.judge.Runs()
+	f.judge.Kill(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if !awaitCondition(ctx, 50*time.Millisecond, func() bool { now, _ := f.judge.runs(); return now > starts }) {
+	if !harness.AwaitCondition(ctx, 50*time.Millisecond, func() bool { now, _ := f.judge.Runs(); return now > starts }) {
 		t.Fatal("the fleet judge was not started again within a minute of its kill")
 	}
-	f.judge.awaitReady(t, time.Minute)
+	f.judge.AwaitReady(t, time.Minute)
 	f.awaitListening(t)
 }
 
@@ -305,8 +306,8 @@ func (f *judgedFleet) awaitListening(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	listens := awaitCondition(ctx, 250*time.Millisecond, func() bool {
-		said, err := f.judge.read("seagull_fleetjudge_listening", nil)
+	listens := harness.AwaitCondition(ctx, 250*time.Millisecond, func() bool {
+		said, err := f.judge.Read("seagull_fleetjudge_listening", nil)
 		return err == nil && said == 1
 	})
 	if !listens {
@@ -322,11 +323,11 @@ func (f *judgedFleet) account(t *testing.T) {
 		"seagull_fleetjudge_unpublished_decisions": 0,
 		"seagull_fleetjudge_refused_records_total": 0,
 	} {
-		if said := f.judge.metric(t, series, nil); said != want {
+		if said := f.judge.Metric(t, series, nil); said != want {
 			t.Errorf("%s is %v on the judge's last run, want %v", series, said, want)
 		}
 	}
-	if open := f.judge.metric(t, "seagull_fleetjudge_open_findings", map[string]string{"kind": agentfinding.KindName(agentv1.Finding_KIND_SILENCE)}); open != 1 {
+	if open := f.judge.Metric(t, "seagull_fleetjudge_open_findings", map[string]string{"kind": agentfinding.KindName(agentv1.Finding_KIND_SILENCE)}); open != 1 {
 		t.Errorf("seagull_fleetjudge_open_findings counts %v silences on the judge's last run, want the one of %sc", open, f.prefix)
 	}
 	f.ended()
@@ -387,11 +388,11 @@ func (f *judgedFleet) account(t *testing.T) {
 		}
 	}
 
-	starts, exits := f.judge.runs()
+	starts, exits := f.judge.Runs()
 	if starts != 4 {
 		t.Errorf("the fleet judge was started %d times for 3 kills: %v", starts, exits)
 	}
-	said := f.judge.book.runsSaying("fleet_judge_listening")
+	said := f.judge.Book.RunsSaying("fleet_judge_listening")
 	for run := 1; run <= starts; run++ {
 		if !said[run] {
 			t.Errorf("the fleet judge's run %d never said fleet_judge_listening", run)

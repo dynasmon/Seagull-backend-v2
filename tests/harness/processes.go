@@ -392,6 +392,7 @@ type LogBook struct {
 	current int
 	entries []logEntry
 	dropped int
+	written int64
 }
 
 func (b *LogBook) run(index int) {
@@ -403,7 +404,8 @@ func (b *LogBook) run(index int) {
 func (b *LogBook) add(line []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, _ = b.file.Write(append(append([]byte(nil), line...), '\n'))
+	written, _ := b.file.Write(append(append([]byte(nil), line...), '\n'))
+	b.written += int64(written)
 	if len(b.entries) >= heldLines {
 		b.dropped++
 		return
@@ -414,6 +416,12 @@ func (b *LogBook) add(line []byte) {
 		entry.event = decoded
 	}
 	b.entries = append(b.entries, entry)
+}
+
+func (b *LogBook) Written() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.written
 }
 
 func (b *LogBook) Events(message string) []map[string]any {

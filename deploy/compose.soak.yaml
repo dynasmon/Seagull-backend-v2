@@ -1,0 +1,59 @@
+# The soak suite runs the platform under the reference fleet for hours, so
+# `make test-soak` runs its broker and stores as a project of their own, on
+# ports of their own: a running stack, the integration suite and the chaos
+# suite keep theirs, and a day of the soak's records stays out of every other
+# project's volumes. The backbone network is internal, so the ports are
+# published from a second one, as compose.test.yaml does. The broker syncs what
+# it writes to disk before acknowledging it, as a production broker does.
+
+networks:
+  backbone-soak: {}
+
+# The store's own diagnostics are not what the soak judges, and at trace level a
+# day of them outgrows the records it keeps: its log says warnings only, and of
+# its system tables only the queries and the parts are kept, for six hours.
+configs:
+  clickhouse-soak:
+    content: |
+      <clickhouse>
+        <logger><level>warning</level></logger>
+        <text_log remove="1"/>
+        <trace_log remove="1"/>
+        <processors_profile_log remove="1"/>
+        <metric_log remove="1"/>
+        <asynchronous_metric_log remove="1"/>
+        <background_schedule_pool_log remove="1"/>
+        <query_log><ttl>event_time + INTERVAL 6 HOUR DELETE</ttl></query_log>
+        <part_log><ttl>event_time + INTERVAL 6 HOUR DELETE</ttl></part_log>
+      </clickhouse>
+
+services:
+  redpanda:
+    command:
+      - redpanda
+      - start
+      - --node-id=0
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --check=false
+      - --unsafe-bypass-fsync=false
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:39092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:39092
+    networks: [backbone, backbone-soak]
+    ports:
+      - "127.0.0.1:39092:39092"
+
+  clickhouse:
+    networks: [backbone, backbone-soak]
+    ports:
+      - "127.0.0.1:39000:9000"
+    configs:
+      - source: clickhouse-soak
+        target: /etc/clickhouse-server/config.d/soak.xml
+
+  postgres:
+    networks: [backbone, backbone-soak]
+    ports:
+      - "127.0.0.1:35432:5432"

@@ -27,6 +27,9 @@ import (
 // stores, and their addresses. Suite names the tenant its agents are admitted
 // into, and prefixes what the installation names for it. Validity is how long
 // the certificates it mints last.
+//
+// Backbone is what the suite declares of the backbone over what every suite
+// shares.
 type Settings struct {
 	Suite      string
 	Binaries   string
@@ -37,6 +40,7 @@ type Settings struct {
 	AlertStore string
 	Material   string
 	Validity   time.Duration
+	Backbone   map[string]string
 }
 
 // The platform a suite runs: the executables of a commit, and the broker and
@@ -54,6 +58,7 @@ type Installation struct {
 	Principals string
 	Run        string
 	validity   time.Duration
+	backbone   map[string]string
 	Topics     broker.Topology
 	Authority  *devpki.Authority
 	Secured    *SecuredBackbone
@@ -79,6 +84,7 @@ func Prepare(settings Settings) (*Installation, error) {
 		Principals: filepath.Join(settings.Material, "store-principals"),
 		Run:        hex.EncodeToString(token),
 		validity:   settings.Validity,
+		backbone:   settings.Backbone,
 	}
 	if err := prepared.prepare(); err != nil {
 		return nil, err

@@ -17,29 +17,10 @@ const admittedAtOnce = 100
 func TestThePlatformCarriesTheReferenceFleetWithoutLossGrowthOrLastingLag(t *testing.T) {
 	s := need(t)
 	record := openRecord(t, s, reference)
-
-	ids := reference.ids()
-	for first := 0; first < len(ids); first += admittedAtOnce {
-		s.Admit(t, ids[first:min(first+admittedAtOnce, len(ids))])
-	}
-	p := launchPlatform(t, s)
-	f := newFleet(t, s, p.address, reference)
-	p.advise(t, s, f.packages)
-
-	f.start(t, time.Now())
-	samples := startSampler(t, record.directory, s, p, f)
-	t.Logf("%d agents soak the platform from %s to %s", len(ids), f.started.UTC().Format(time.DateTime), f.ends.UTC().Format(time.DateTime))
+	p, f, samples := startRun(t, s, reference, record.directory)
 	f.run(t, p)
 
-	delivered := verdict{Name: "the fleet delivered everything it sent", Held: true, Detail: "within " + drainBound.String() + " of its end"}
-	if err := f.delivered(drainBound); err != nil {
-		delivered = verdict{Name: delivered.Name, Detail: err.Error()}
-	}
-	f.closeIdle()
-	drained := verdict{Name: "every reader committed the end of what it consumes", Held: true, Detail: "within " + drainBound.String()}
-	if behind := p.drained(drainBound); behind != "" {
-		drained = verdict{Name: drained.Name, Detail: behind}
-	}
+	delivered, drained := finishRun(f, p)
 	samples.finish(t)
 	record.judged(delivered, drained)
 	if !delivered.Held || !drained.Held {
@@ -79,4 +60,32 @@ func TestThePlatformCarriesTheReferenceFleetWithoutLossGrowthOrLastingLag(t *tes
 			t.Errorf("%s: %s", found.Name, found.Detail)
 		}
 	}
+}
+
+func startRun(t *testing.T, s *soak, w workload, directory string) (*platform, *fleet, *sampler) {
+	t.Helper()
+	ids := w.ids()
+	for first := 0; first < len(ids); first += admittedAtOnce {
+		s.Admit(t, ids[first:min(first+admittedAtOnce, len(ids))])
+	}
+	p := launchPlatform(t, s)
+	f := newFleet(t, s, p.address, w)
+	p.advise(t, s, f.packages)
+	f.start(t, time.Now())
+	samples := startSampler(t, directory, s, p, f)
+	t.Logf("%d agents send to the platform from %s to %s", len(ids), f.started.UTC().Format(time.DateTime), f.ends.UTC().Format(time.DateTime))
+	return p, f, samples
+}
+
+func finishRun(f *fleet, p *platform) (verdict, verdict) {
+	delivered := verdict{Name: "the fleet delivered everything it sent", Held: true, Detail: "within " + drainBound.String() + " of its end"}
+	if err := f.delivered(drainBound); err != nil {
+		delivered = verdict{Name: delivered.Name, Detail: err.Error()}
+	}
+	f.closeIdle()
+	drained := verdict{Name: "every reader committed the end of what it consumes", Held: true, Detail: "within " + drainBound.String()}
+	if behind := p.drained(drainBound); behind != "" {
+		drained = verdict{Name: drained.Name, Detail: behind}
+	}
+	return delivered, drained
 }

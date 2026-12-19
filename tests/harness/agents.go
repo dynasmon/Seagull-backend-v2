@@ -1,4 +1,4 @@
-//go:build chaos
+//go:build chaos || soak
 
 package harness
 
@@ -14,7 +14,12 @@ import (
 
 func AgentClient(t *testing.T, authority *devpki.Authority, id string) *http.Client {
 	t.Helper()
-	issued, err := authority.IssueClient(id, 24*time.Hour)
+	return &http.Client{Timeout: 30 * time.Second, Transport: AgentTransport(t, authority, id, 24*time.Hour)}
+}
+
+func AgentTransport(t *testing.T, authority *devpki.Authority, id string, validity time.Duration) *http.Transport {
+	t.Helper()
+	issued, err := authority.IssueClient(id, validity)
 	if err != nil {
 		t.Fatalf("issue the certificate of %s: %v", id, err)
 	}
@@ -26,11 +31,8 @@ func AgentClient(t *testing.T, authority *devpki.Authority, id string) *http.Cli
 	if !pool.AppendCertsFromPEM(authority.Material().CertificatePEM) {
 		t.Fatal("the certificate of the agents' authority is unusable")
 	}
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig:     &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{keypair}, MinVersion: tls.VersionTLS13},
-			MaxIdleConnsPerHost: 2,
-		},
+	return &http.Transport{
+		TLSClientConfig:     &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{keypair}, MinVersion: tls.VersionTLS13},
+		MaxIdleConnsPerHost: 2,
 	}
 }

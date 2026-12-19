@@ -1,4 +1,4 @@
-//go:build chaos
+//go:build chaos || soak
 
 package harness
 
@@ -47,6 +47,7 @@ func (i *Installation) Backbone() map[string]string {
 		"SEAGULL_BACKBONE_SASL_MECHANISM":      "none",
 		"SEAGULL_LOG_LEVEL":                    "info",
 	}
+	maps.Copy(settings, i.backbone)
 	if i.Secured != nil {
 		maps.Copy(settings, map[string]string{
 			"SEAGULL_BACKBONE_DURABILITY":          "production",

@@ -49,10 +49,17 @@ CHAOS_AGENT_REPOSITORY ?= https://github.com/dynasmon/Seagull-agent-v2
 CHAOS_AGENT_COMMIT ?= ee95332498de21dac8d4baf7a3bcd7c90d6fedac
 CHAOS_AGENT_HOST ?= container
 CHAOS_AGENT := $(CHAOS)/agent
+SOAK ?= .local/soak
+COMPOSE_SOAK := docker compose -p seagull-soak -f $(CURDIR)/deploy/compose.yaml -f $(CURDIR)/deploy/compose.soak.yaml
+SOAK_BROKERS ?= 127.0.0.1:39092
+SOAK_EVENT_STORE ?= 127.0.0.1:39000
+SOAK_ALERT_STORE ?= 127.0.0.1:35432
+SOAK_DURATION ?= 3h
+SOAK_RESULTS ?= $(CURDIR)/$(SOAK)/results
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-chaos test-agent-chaos test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
+        test-load test-chaos test-agent-chaos test-soak test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -68,6 +75,7 @@ help:
 	@echo "test-load           run the ingest load scenarios against a live Redpanda"
 	@echo "test-chaos          build every component, fill the broker's disk, kill and hang each of three brokers in turn and fail the broker, the stores, the processes, both deciders and the links between them under load, on a project of its own; CHAOS_RUN and CHAOS_SKIP pick its scenarios, as go test's -run and -skip"
 	@echo "test-agent-chaos    install the agent of CHAOS_AGENT_COMMIT from its package in a privileged systemd container, kill it over and over while the broker hangs and then dies under this commit's gateway and event writer, and count what the platform keeps of every event; CHAOS_AGENT_HOST=runner installs it on this host as root: use a disposable host"
+	@echo "test-soak           build every component and run the data plane under the reference fleet of 1,000 agents for SOAK_DURATION (default 3h, the shortest run that judges growth; a release needs 24h), with its bursts and hourly outages, on a project of its own; judges growth, lag recovery and every event kept once, and writes the result under SOAK_RESULTS"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -103,6 +111,7 @@ vet:
 	$(GO) vet -tags integration ./tests/...
 	$(GO) vet -tags load ./tests/...
 	$(GO) vet -tags chaos ./tests/...
+	$(GO) vet -tags soak ./tests/...
 
 mod-check:
 	$(GO) mod verify
@@ -171,6 +180,21 @@ test-agent-chaos:
 	SEAGULL_CHAOS_COMMIT=$(REVISION) \
 	  $(GO) test -tags chaos -count=1 -timeout 30m -v \
 	  -run '^TestEveryEventAnInstalledAgentDeliversThroughItsKillsAndABrokerOutageIsKeptOnce$$' ./tests/chaos/...
+
+test-soak:
+	$(MAKE) build DIST=$(SOAK)/bin
+	$(COMPOSE_SOAK) down --volumes --remove-orphans
+	$(COMPOSE_SOAK) up -d --wait redpanda clickhouse postgres
+	SEAGULL_SOAK_BINARIES=$(CURDIR)/$(SOAK)/bin \
+	SEAGULL_SOAK_LOGS=$(CURDIR)/$(SOAK)/logs \
+	SEAGULL_SOAK_COMPOSE="$(COMPOSE_SOAK)" \
+	SEAGULL_SOAK_BROKERS=$(SOAK_BROKERS) \
+	SEAGULL_SOAK_EVENT_STORE=$(SOAK_EVENT_STORE) \
+	SEAGULL_SOAK_ALERT_STORE=$(SOAK_ALERT_STORE) \
+	SEAGULL_SOAK_DURATION=$(SOAK_DURATION) \
+	SEAGULL_SOAK_RESULTS=$(SOAK_RESULTS) \
+	SEAGULL_SOAK_COMMIT=$(REVISION) \
+	  $(GO) test -tags soak -count=1 -timeout 0 -v ./tests/soak/...
 
 test-alerts:
 	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml

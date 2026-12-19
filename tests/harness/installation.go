@@ -1,4 +1,4 @@
-//go:build chaos
+//go:build chaos || soak
 
 package harness
 
@@ -25,7 +25,11 @@ import (
 // Where a suite's installation runs: the executables a commit built, the
 // directory their logs go to, the Compose project holding the broker and the
 // stores, and their addresses. Suite names the tenant its agents are admitted
-// into, and prefixes what the installation names for it.
+// into, and prefixes what the installation names for it. Validity is how long
+// the certificates it mints last.
+//
+// Backbone is what the suite declares of the backbone over what every suite
+// shares.
 type Settings struct {
 	Suite      string
 	Binaries   string
@@ -35,6 +39,8 @@ type Settings struct {
 	EventStore string
 	AlertStore string
 	Material   string
+	Validity   time.Duration
+	Backbone   map[string]string
 }
 
 // The platform a suite runs: the executables of a commit, and the broker and
@@ -51,12 +57,17 @@ type Installation struct {
 	Material   string
 	Principals string
 	Run        string
+	validity   time.Duration
+	backbone   map[string]string
 	Topics     broker.Topology
 	Authority  *devpki.Authority
 	Secured    *SecuredBackbone
 }
 
 func Prepare(settings Settings) (*Installation, error) {
+	if settings.Validity <= 0 {
+		return nil, fmt.Errorf("the certificates of the %s installation are given a validity of %s", settings.Suite, settings.Validity)
+	}
 	token := make([]byte, 3)
 	if _, err := rand.Read(token); err != nil {
 		return nil, err
@@ -72,6 +83,8 @@ func Prepare(settings Settings) (*Installation, error) {
 		Material:   settings.Material,
 		Principals: filepath.Join(settings.Material, "store-principals"),
 		Run:        hex.EncodeToString(token),
+		validity:   settings.Validity,
+		backbone:   settings.Backbone,
 	}
 	if err := prepared.prepare(); err != nil {
 		return nil, err
@@ -108,11 +121,11 @@ func (i *Installation) prepare() error {
 		}
 	}
 
-	authority, err := devpki.NewAuthority("Seagull "+i.suite+" agents", 24*time.Hour)
+	authority, err := devpki.NewAuthority("Seagull "+i.suite+" agents", i.validity)
 	if err != nil {
 		return err
 	}
-	server, err := authority.IssueServer("ingest-gateway", []string{"localhost", "127.0.0.1"}, 24*time.Hour)
+	server, err := authority.IssueServer("ingest-gateway", []string{"localhost", "127.0.0.1"}, i.validity)
 	if err != nil {
 		return err
 	}

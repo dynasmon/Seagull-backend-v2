@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 )
@@ -55,6 +56,7 @@ func run(m *testing.M) (int, error) {
 		EventStore: settings["EVENT_STORE"],
 		AlertStore: settings["ALERT_STORE"],
 		Material:   material,
+		Validity:   24 * time.Hour,
 	})
 	if err != nil {
 		return 0, err

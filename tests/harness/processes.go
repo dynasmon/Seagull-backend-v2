@@ -1,4 +1,4 @@
-//go:build chaos
+//go:build chaos || soak
 
 package harness
 
@@ -304,6 +304,14 @@ type Sample struct {
 }
 
 func (p *Process) Samples(series string) ([]Sample, error) {
+	scraped, err := p.Scrape()
+	if err != nil {
+		return nil, err
+	}
+	return scraped[series], nil
+}
+
+func (p *Process) Scrape() (map[string][]Sample, error) {
 	status, body, err := p.get("/metrics")
 	if err != nil {
 		return nil, err
@@ -311,14 +319,14 @@ func (p *Process) Samples(series string) ([]Sample, error) {
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("the metrics were answered %d", status)
 	}
-	var found []Sample
+	found := map[string][]Sample{}
 	for line := range strings.Lines(string(body)) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if name, labels, value, ok := sample(line); ok && name == series {
-			found = append(found, Sample{Labels: labels, Value: value})
+		if name, labels, value, ok := sample(line); ok {
+			found[name] = append(found[name], Sample{Labels: labels, Value: value})
 		}
 	}
 	return found, nil
@@ -384,6 +392,7 @@ type LogBook struct {
 	current int
 	entries []logEntry
 	dropped int
+	written int64
 }
 
 func (b *LogBook) run(index int) {
@@ -395,7 +404,8 @@ func (b *LogBook) run(index int) {
 func (b *LogBook) add(line []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, _ = b.file.Write(append(append([]byte(nil), line...), '\n'))
+	written, _ := b.file.Write(append(append([]byte(nil), line...), '\n'))
+	b.written += int64(written)
 	if len(b.entries) >= heldLines {
 		b.dropped++
 		return
@@ -406,6 +416,12 @@ func (b *LogBook) add(line []byte) {
 		entry.event = decoded
 	}
 	b.entries = append(b.entries, entry)
+}
+
+func (b *LogBook) Written() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.written
 }
 
 func (b *LogBook) Events(message string) []map[string]any {

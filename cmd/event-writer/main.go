@@ -54,14 +54,15 @@ func writer(ctx context.Context) error {
 
 	reading := broker.NewConsumerMetrics(platform.Metrics())
 	consumer, err := broker.NewConsumer(broker.ConsumerConfig{
-		Brokers:      settings.brokers,
-		Topic:        settings.topology.Events.Name,
-		Group:        serviceName,
-		ClientID:     serviceName,
-		MaxRecords:   settings.batchEvents,
-		FetchMaxWait: settings.fetchMaxWait,
-		Metrics:      reading,
-		Security:     settings.security,
+		Brokers:       settings.brokers,
+		Topic:         settings.topology.Events.Name,
+		Group:         serviceName,
+		ClientID:      serviceName,
+		MaxRecords:    settings.batchEvents,
+		FetchMaxWait:  settings.fetchMaxWait,
+		FetchMinBytes: settings.fetchMinBytes,
+		Metrics:       reading,
+		Security:      settings.security,
 	})
 	if err != nil {
 		return err

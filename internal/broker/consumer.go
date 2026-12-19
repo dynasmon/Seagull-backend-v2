@@ -24,6 +24,8 @@ const (
 	unreachedCommitBudget = 30 * time.Second
 	unreachedCommitPause  = 500 * time.Millisecond
 	leaveBudget           = 5 * time.Second
+
+	FetchCeiling = 50 << 20
 )
 
 type endOffsetReader interface {
@@ -86,16 +88,17 @@ type Record struct {
 type Deliver func(ctx context.Context, records []Record) error
 
 type ConsumerConfig struct {
-	Brokers      []string
-	Topic        string
-	Topics       []string
-	Group        string
-	ClientID     string
-	MaxRecords   int
-	FetchMaxWait time.Duration
-	Metrics      *ConsumerMetrics
-	Security     Security
-	Logger       *slog.Logger
+	Brokers       []string
+	Topic         string
+	Topics        []string
+	Group         string
+	ClientID      string
+	MaxRecords    int
+	FetchMaxWait  time.Duration
+	FetchMinBytes int
+	Metrics       *ConsumerMetrics
+	Security      Security
+	Logger        *slog.Logger
 
 	Recovery  Recovery
 	Ownership Ownership
@@ -146,6 +149,13 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 	if config.MaxRecords <= 0 {
 		return nil, errors.New("a backbone consumer needs a positive record ceiling")
 	}
+	if config.FetchMinBytes < 0 || config.FetchMinBytes > FetchCeiling {
+		return nil, fmt.Errorf("a backbone consumer holds a fetch for 0 to %d bytes, not %d", FetchCeiling, config.FetchMinBytes)
+	}
+	floor := int32(1)
+	if config.FetchMinBytes > 0 {
+		floor = int32(config.FetchMinBytes)
+	}
 	if config.Metrics == nil {
 		return nil, errors.New("a backbone consumer needs metrics")
 	}
@@ -181,6 +191,7 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 		kgo.DisableAutoCommit(),
 		kgo.BlockRebalanceOnPoll(),
 		kgo.FetchMaxWait(config.FetchMaxWait),
+		kgo.FetchMinBytes(floor),
 		kgo.AdjustFetchOffsetsFn(consumer.rebuild),
 		kgo.OnPartitionsAssigned(func(_ context.Context, _ *kgo.Client, assigned map[string][]int32) {
 			consumer.took(assigned)

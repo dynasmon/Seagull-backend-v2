@@ -131,10 +131,12 @@ type fleet struct {
 	open    map[*heldConn]struct{}
 	outages []disturbance
 
-	counting sync.Mutex
-	answers  map[string]int
-	failure  error
-	latency  [streams][]atomic.Uint64
+	counting  sync.Mutex
+	answers   map[string]int
+	failure   error
+	latency   [streams][]atomic.Uint64
+	measuring bool
+	measured  []time.Duration
 }
 
 type member struct {
@@ -355,6 +357,9 @@ func (f *fleet) answer(kind int, code string, took time.Duration) {
 	f.counting.Lock()
 	defer f.counting.Unlock()
 	f.answers[streamNames[kind]+"/"+code]++
+	if f.measuring && kind == events && code == "200" {
+		f.measured = append(f.measured, took)
+	}
 }
 
 func (f *fleet) fail(err error) {
@@ -506,21 +511,40 @@ func (f *fleet) delivered(within time.Duration) error {
 	return f.failed()
 }
 
-func (f *fleet) run(t *testing.T, p *platform) {
+func (f *fleet) run(t *testing.T, p *platform, until time.Time) {
 	t.Helper()
-	for now := time.Now(); now.Before(f.ends); now = time.Now() {
-		time.Sleep(min(progressEach, f.ends.Sub(now)))
+	for now := time.Now(); now.Before(until); now = time.Now() {
+		time.Sleep(min(progressEach, until.Sub(now)))
 		into := time.Since(f.started).Round(time.Second)
 		if err := f.failed(); err != nil {
 			t.Fatalf("the fleet stopped %s into the soak: %v", into, err)
 		}
 		for _, process := range p.processes {
-			if starts, exits := process.Runs(); starts != 1 {
-				t.Fatalf("%s was started %d times %s into the soak, exits %q", process.Name, starts, into, exits)
+			if starts, exits := process.Runs(); starts != 1+p.stopped[process] {
+				t.Fatalf("%s was started %d times %s into the soak, stopped %d times by it, exits %q", process.Name, starts, into, p.stopped[process], exits)
 			}
 		}
 		t.Logf("%s of %s: the fleet holds %v and was answered %v", into, f.duration, f.backlogs(time.Now()), f.answered())
 	}
+}
+
+func (f *fleet) measure(on bool) []time.Duration {
+	f.counting.Lock()
+	defer f.counting.Unlock()
+	measured := f.measured
+	f.measuring, f.measured = on, nil
+	return measured
+}
+
+func (f *fleet) acknowledgedOf(kind int) float64 {
+	total := 0
+	for _, m := range f.members {
+		s := &m.streams[kind]
+		s.mu.Lock()
+		total += s.acknowledged
+		s.mu.Unlock()
+	}
+	return float64(total)
 }
 
 func (f *fleet) answered() map[string]int {

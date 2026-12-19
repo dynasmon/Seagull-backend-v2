@@ -18,7 +18,7 @@ func TestThePlatformCarriesTheReferenceFleetWithoutLossGrowthOrLastingLag(t *tes
 	s := need(t)
 	record := openRecord(t, s, reference)
 	p, f, samples := startRun(t, s, reference, record.directory)
-	f.run(t, p)
+	f.run(t, p, f.ends)
 
 	delivered, drained := finishRun(f, p)
 	samples.finish(t)

@@ -382,7 +382,9 @@ func (p *eventPath) killBetweenWriteAndCommit(t *testing.T, inspect driver.Conn,
 
 // A frozen writer neither stores nor commits, so what the store and the group
 // say of it can be compared: when they disagree it was stopped between the two,
-// and it is left frozen there.
+// and it is left frozen there. Between looks it runs a few milliseconds at a
+// time, so the freezes walk through a delivery: a writer that holds its fetch
+// for a batch stores and commits about once a second, in a few milliseconds.
 func (p *eventPath) freezeBetweenWriteAndCommit(t *testing.T, inspect driver.Conn, admin *kadm.Client, within time.Duration) window {
 	t.Helper()
 	deadline := time.Now().Add(within)
@@ -397,7 +399,7 @@ func (p *eventPath) freezeBetweenWriteAndCommit(t *testing.T, inspect driver.Con
 			return caught
 		}
 		p.writer.Thaw()
-		time.Sleep(time.Duration(20+rand.IntN(180)) * time.Millisecond)
+		time.Sleep(time.Duration(2+rand.IntN(19)) * time.Millisecond)
 	}
 	t.Fatalf("the event writer was never caught between storing a batch and committing it within %s", within)
 	return window{}

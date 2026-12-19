@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 )
 
 // A batch the kill caught is answered at the budget at the latest and sent again
@@ -35,7 +37,7 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersKilledInTurnUnderLoad(t
 	path, _ := startEventPathOn(t, cluster, "rkt", unlinked)
 
 	for n, replica := range replicas {
-		cluster.compose(t, "kill", replica)
+		cluster.Compose(t, "kill", replica)
 		killed := time.Now()
 		for range 2 {
 			path.fleet.awaitEachAnswered(t, acknowledged, failover)
@@ -43,7 +45,7 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersKilledInTurnUnderLoad(t
 		t.Logf("with %s killed, every agent was acknowledged twice within %s", replica, time.Since(killed).Round(time.Millisecond))
 		time.Sleep(brokerDown)
 		path.fleet.awaitProgress(t, steadyEvents, time.Minute)
-		cluster.compose(t, "start", replica)
+		cluster.Compose(t, "start", replica)
 		started := time.Now()
 		cluster.awaitWhole(t, replicas[(n+1)%len(replicas)], wholeBound)
 		t.Logf("%s started again and the cluster was whole within %s", replica, time.Since(started).Round(time.Millisecond))
@@ -56,17 +58,17 @@ func TestEveryAcknowledgedEventSurvivesEachOfThreeBrokersKilledInTurnUnderLoad(t
 	heldAsProduction(t, path.gateway, path.writer)
 }
 
-func heldAsProduction(t *testing.T, components ...*process) {
+func heldAsProduction(t *testing.T, components ...*harness.Process) {
 	t.Helper()
 	for _, component := range components {
-		if denied := component.metric(t, "seagull_backbone_denials_total", nil); denied != 0 {
-			t.Errorf("%s counted %v refusals from a backbone that grants it all it asks", component.name, denied)
+		if denied := component.Metric(t, "seagull_backbone_denials_total", nil); denied != 0 {
+			t.Errorf("%s counted %v refusals from a backbone that grants it all it asks", component.Name, denied)
 		}
-		if held := component.metric(t, "seagull_backbone_acknowledging_replicas", nil); held != 2 {
-			t.Errorf("%s says %v replicas hold a record once it is acknowledged, want 2", component.name, held)
+		if held := component.Metric(t, "seagull_backbone_acknowledging_replicas", nil); held != 2 {
+			t.Errorf("%s says %v replicas hold a record once it is acknowledged, want 2", component.Name, held)
 		}
-		if !component.book.sequence("backbone_durability", inProduction) {
-			t.Errorf("%s did not log that its backbone runs production durability, acknowledged by 2", component.name)
+		if !component.Book.Sequence("backbone_durability", inProduction) {
+			t.Errorf("%s did not log that its backbone runs production durability, acknowledged by 2", component.Name)
 		}
 	}
 }
@@ -81,23 +83,22 @@ func inProduction(entry map[string]any) bool {
 func (i *installation) onReplicas(t *testing.T, scenario string) *installation {
 	t.Helper()
 	material := t.TempDir()
-	cluster := *i
-	cluster.brokers = i.replicated
-	cluster.secured = &securedBackbone{
-		authority:  filepath.Join(material, "authority.pem"),
-		principals: filepath.Join(material, "backbone-principals"),
-	}
-	topics, err := cluster.declared()
+	reached, err := i.Reaching(i.replicated, &harness.SecuredBackbone{
+		Authority:  filepath.Join(material, "authority.pem"),
+		Principals: filepath.Join(material, "backbone-principals"),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cluster.topics = topics
+	cluster := *i
+	cluster.Installation = reached
+	topics := cluster.Topics
 
-	components := []string{migrator}
+	components := []string{harness.Migrator}
 	for _, grant := range topics.Grants() {
 		components = append(components, string(grant.Component))
 	}
-	if err := os.Mkdir(cluster.secured.principals, 0o700); err != nil {
+	if err := os.Mkdir(cluster.Secured.Principals, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, component := range components {
@@ -105,22 +106,22 @@ func (i *installation) onReplicas(t *testing.T, scenario string) *installation {
 		if _, err := rand.Read(password); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(cluster.secured.principals, component), []byte(hex.EncodeToString(password)), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(cluster.Secured.Principals, component), []byte(hex.EncodeToString(password)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	superuser, err := cluster.secured.password(migrator)
+	superuser, err := cluster.Secured.Password(harness.Migrator)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	t.Setenv("SEAGULL_CHAOS_REPLICATED_PASSWORD", superuser)
-	t.Cleanup(func() { _, _ = i.composeOutput(append([]string{"rm", "--stop", "--force", "-v"}, replicas...)...) })
-	i.compose(t, append([]string{"up", "--detach", "--wait"}, replicas...)...)
+	t.Cleanup(func() { _, _ = i.ComposeOutput(append([]string{"rm", "--stop", "--force", "-v"}, replicas...)...) })
+	i.Compose(t, append([]string{"up", "--detach", "--wait"}, replicas...)...)
 
 	var authorities []byte
 	for _, replica := range replicas {
-		said, err := i.composeOutput("exec", "-T", replica, "cat", "/tmp/tls/authority.pem")
+		said, err := i.ComposeOutput("exec", "-T", replica, "cat", "/tmp/tls/authority.pem")
 		if err != nil {
 			t.Fatalf("read the authority of %s: %v\n%s", replica, err, said)
 		}
@@ -130,11 +131,11 @@ func (i *installation) onReplicas(t *testing.T, scenario string) *installation {
 		}
 		authorities = append(authorities, pem.EncodeToMemory(block)...)
 	}
-	if err := os.WriteFile(cluster.secured.authority, authorities, 0o600); err != nil {
+	if err := os.WriteFile(cluster.Secured.Authority, authorities, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := cluster.prepareBackbone(replicas[0], fmt.Sprintf("chaos.%s.%s.backbone-migrator", i.run, scenario)); err != nil {
+	if err := cluster.PrepareBackbone(replicas[0], fmt.Sprintf("chaos.%s.%s.backbone-migrator", i.Run, scenario)); err != nil {
 		t.Fatal(err)
 	}
 	return &cluster
@@ -148,9 +149,9 @@ func (i *installation) awaitWhole(t *testing.T, asked string, within time.Durati
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	var said []byte
-	whole := awaitCondition(ctx, time.Second, func() bool {
+	whole := harness.AwaitCondition(ctx, time.Second, func() bool {
 		var err error
-		said, err = i.composeOutput("exec", "-T", asked, "curl", "-s", "-m", "2", "localhost:9644/v1/cluster/health_overview")
+		said, err = i.ComposeOutput("exec", "-T", asked, "curl", "-s", "-m", "2", "localhost:9644/v1/cluster/health_overview")
 		var health struct {
 			Healthy bool `json:"is_healthy"`
 		}

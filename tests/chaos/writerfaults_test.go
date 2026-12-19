@@ -29,6 +29,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/agentfinding"
 	"github.com/dynasmon/Seagull-backend-v2/internal/audit"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	agentv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/agent/v1"
 	auditv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/audit/v1"
 	controlv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/control/v1"
@@ -145,29 +146,29 @@ type writerPath struct {
 	prefix     string
 	topic      string
 	quarantine string
-	process    *process
+	process    *harness.Process
 	inspect    driver.Conn
 	left       map[string]map[string][]uint64
 }
 
 func startWriterPath(t *testing.T, i *installation, writer storeWriter) *writerPath {
 	t.Helper()
-	settings := i.backboneOfItsOwn(t, writer.code, map[string]string{writer.topic: "handed", writer.quarantine: "quarantine"})
+	settings := i.BackboneOfItsOwn(t, writer.code, map[string]string{writer.topic: "handed", writer.quarantine: "quarantine"})
 	path := &writerPath{
-		watch:      watch{installation: i, admin: kadm.NewClient(i.client(t))},
+		watch:      watch{installation: i, admin: kadm.NewClient(i.Client(t))},
 		writer:     writer,
-		prefix:     fmt.Sprintf("c%s-%s-", i.run, writer.code),
+		prefix:     fmt.Sprintf("c%s-%s-", i.Run, writer.code),
 		topic:      settings[writer.topic],
 		quarantine: settings[writer.quarantine],
-		inspect:    i.inspector(t),
+		inspect:    i.Inspector(t),
 		left:       map[string]map[string][]uint64{},
 	}
-	maps.Copy(settings, i.storeFor(writer.store, writer.component))
+	maps.Copy(settings, i.StoreFor(writer.store, writer.component))
 	if writer.settings != nil {
 		maps.Copy(settings, writer.settings(t))
 	}
-	path.process = i.launch(t, writer.component, settings)
-	path.process.awaitReady(t, time.Minute)
+	path.process = i.Launch(t, writer.component, settings)
+	path.process.AwaitReady(t, time.Minute)
 	return path
 }
 
@@ -191,7 +192,7 @@ type feed struct {
 
 func (p *writerPath) startFeed(t *testing.T) *feed {
 	t.Helper()
-	client := p.client(t, kgo.DefaultProduceTopic(p.topic))
+	client := p.Client(t, kgo.DefaultProduceTopic(p.topic))
 	fed := &feed{halt: make(chan struct{}), done: make(chan struct{})}
 	go fed.run(client, p.writer.record, p.prefix)
 	t.Cleanup(fed.halted)
@@ -589,29 +590,29 @@ func auditChainHolds(t *testing.T, path *writerPath, fed *feed) {
 		t.Errorf("%d events were chained at more than one sequence", twice)
 	}
 
-	if replayed := path.process.metric(t, "seagull_auditstore_events_total", map[string]string{"outcome": "replayed"}); replayed == 0 {
+	if replayed := path.process.Metric(t, "seagull_auditstore_events_total", map[string]string{"outcome": "replayed"}); replayed == 0 {
 		t.Error("the audit writer started after its last kill read again what it had chained and not committed, and counted none of it replayed")
 	}
 	var chains uint64
 	if err := path.inspect.QueryRow(ctx, "SELECT uniqExact(chain) FROM audit_entries").Scan(&chains); err != nil {
 		t.Fatalf("count the chains: %v", err)
 	}
-	verdicts := path.process.metric(t, "seagull_auditstore_verifications_total", nil)
-	passed := awaitCondition(ctx, time.Second, func() bool {
-		now, err := path.process.read("seagull_auditstore_verifications_total", nil)
+	verdicts := path.process.Metric(t, "seagull_auditstore_verifications_total", nil)
+	passed := harness.AwaitCondition(ctx, time.Second, func() bool {
+		now, err := path.process.Read("seagull_auditstore_verifications_total", nil)
 		return err == nil && now >= verdicts+float64(chains)
 	})
 	if !passed {
 		t.Fatalf("the audit keeper gave no verdict on the %d chains the store holds within 3 minutes of the writer catching up", chains)
 	}
-	if intact := path.process.metric(t, "seagull_auditstore_verifications_total", map[string]string{"outcome": "intact"}); intact == 0 {
+	if intact := path.process.Metric(t, "seagull_auditstore_verifications_total", map[string]string{"outcome": "intact"}); intact == 0 {
 		t.Error("the audit keeper verified no chain intact")
 	}
-	if broken := path.process.metric(t, "seagull_auditstore_broken_chains", nil); broken > 0 {
+	if broken := path.process.Metric(t, "seagull_auditstore_broken_chains", nil); broken > 0 {
 		t.Errorf("the audit keeper found %v chains broken", broken)
 	}
 	for _, event := range []string{"audit_chain_broken", "audit_chain_unverified", "audit_chains_unread"} {
-		if logged := path.process.book.events(event); len(logged) > 0 {
+		if logged := path.process.Book.Events(event); len(logged) > 0 {
 			t.Errorf("the audit keeper logged %s %d times, first %v", event, len(logged), logged[0])
 		}
 	}

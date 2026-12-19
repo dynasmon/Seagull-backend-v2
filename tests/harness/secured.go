@@ -1,6 +1,6 @@
 //go:build chaos
 
-package chaos_test
+package harness
 
 import (
 	"crypto/tls"
@@ -20,50 +20,50 @@ import (
 // TLS and authenticates as a principal held to its grant. Each component's
 // password is a file named for it, the superuser's among them, which the suite
 // itself uses as an operator would.
-type securedBackbone struct {
-	authority  string
-	principals string
+type SecuredBackbone struct {
+	Authority  string
+	Principals string
 }
 
-const migrator = "backbone-migrator"
+const Migrator = "backbone-migrator"
 
-func (s *securedBackbone) password(component string) (string, error) {
-	password, err := os.ReadFile(filepath.Join(s.principals, component))
+func (s *SecuredBackbone) Password(component string) (string, error) {
+	password, err := os.ReadFile(filepath.Join(s.Principals, component))
 	if err != nil {
 		return "", fmt.Errorf("read the backbone password of %s: %w", component, err)
 	}
 	return string(password), nil
 }
 
-func (s *securedBackbone) security() (broker.Security, error) {
-	password, err := s.password(migrator)
+func (s *SecuredBackbone) security() (broker.Security, error) {
+	password, err := s.Password(Migrator)
 	if err != nil {
 		return broker.Security{}, err
 	}
 	return broker.Security{
 		TLS:       true,
-		CAFile:    s.authority,
+		CAFile:    s.Authority,
 		Mechanism: broker.MechanismScramSHA256,
-		User:      migrator,
+		User:      Migrator,
 		Password:  config.Secret(password),
 	}, nil
 }
 
-func (s *securedBackbone) superuser() ([]kgo.Opt, error) {
-	authorities, err := os.ReadFile(s.authority)
+func (s *SecuredBackbone) superuser() ([]kgo.Opt, error) {
+	authorities, err := os.ReadFile(s.Authority)
 	if err != nil {
 		return nil, err
 	}
 	trusted := x509.NewCertPool()
 	if !trusted.AppendCertsFromPEM(authorities) {
-		return nil, fmt.Errorf("%s holds no authority", s.authority)
+		return nil, fmt.Errorf("%s holds no authority", s.Authority)
 	}
-	password, err := s.password(migrator)
+	password, err := s.Password(Migrator)
 	if err != nil {
 		return nil, err
 	}
 	return []kgo.Opt{
 		kgo.DialTLSConfig(&tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS12}),
-		kgo.SASL(scram.Auth{User: migrator, Pass: password}.AsSha256Mechanism()),
+		kgo.SASL(scram.Auth{User: Migrator, Pass: password}.AsSha256Mechanism()),
 	}, nil
 }

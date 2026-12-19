@@ -24,6 +24,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/broker"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 )
 
@@ -109,44 +110,44 @@ type agentLoop struct {
 	watch
 	owner   string
 	own     broker.Topology
-	gateway *process
-	writer  *process
+	gateway *harness.Process
+	writer  *harness.Process
 	backend string
 }
 
 func startAgentLoop(t *testing.T, i *installation) *agentLoop {
 	t.Helper()
-	settings := i.backboneOfItsOwn(t, "agt", map[string]string{
+	settings := i.BackboneOfItsOwn(t, "agt", map[string]string{
 		"SEAGULL_BACKBONE_EVENTS_TOPIC":     "events",
 		"SEAGULL_BACKBONE_QUARANTINE_TOPIC": "quarantine",
 		"SEAGULL_BACKBONE_AGENTS_TOPIC":     "agents",
 	})
-	own, err := topologyOf(settings)
+	own, err := harness.TopologyOf(settings)
 	if err != nil {
 		t.Fatalf("declare the topics of the agent's loop: %v", err)
 	}
-	loop := &agentLoop{watch: watch{installation: i, admin: kadm.NewClient(i.client(t))}, owner: fmt.Sprintf("c%s-agt", i.run), own: own}
-	i.admitInto(t, own.Agents, loop.owner, []string{installedAgent})
+	loop := &agentLoop{watch: watch{installation: i, admin: kadm.NewClient(i.Client(t))}, owner: fmt.Sprintf("c%s-agt", i.Run), own: own}
+	i.AdmitInto(t, own.Agents, loop.owner, []string{installedAgent})
 
 	writer := maps.Clone(settings)
 	maps.Copy(writer, map[string]string{
-		"SEAGULL_EVENT_STORE_ADDRESS":       i.store,
-		"SEAGULL_EVENT_STORE_DATABASE":      storeDatabase,
-		"SEAGULL_EVENT_STORE_PASSWORD_FILE": filepath.Join(i.principals, "event-writer"),
+		"SEAGULL_EVENT_STORE_ADDRESS":       i.Store,
+		"SEAGULL_EVENT_STORE_DATABASE":      harness.StoreDatabase,
+		"SEAGULL_EVENT_STORE_PASSWORD_FILE": filepath.Join(i.Principals, "event-writer"),
 		"SEAGULL_EVENT_STORE_TLS":           "false",
 	})
-	address := freeAddress(t)
+	address := harness.FreeAddress(t)
 	loop.gateway = i.launchGateway(t, address, settings)
-	loop.writer = i.launch(t, "event-writer", writer)
-	loop.gateway.awaitReady(t, time.Minute)
-	loop.writer.awaitReady(t, time.Minute)
+	loop.writer = i.Launch(t, "event-writer", writer)
+	loop.gateway.AwaitReady(t, time.Minute)
+	loop.writer.AwaitReady(t, time.Minute)
 
 	loop.backend = t.TempDir()
 	described, err := json.Marshal(map[string]string{"ingest_url": "https://" + address, "authority": "authority.pem", "key": "authority-key.pem"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	material := i.authority.Material()
+	material := i.Authority.Material()
 	for name, content := range map[string][]byte{
 		"platform.json":     described,
 		"authority.pem":     material.CertificatePEM,
@@ -184,15 +185,15 @@ func (g agentGate) run(t *testing.T, i *installation, backend string) *nativeTes
 		}
 	} else {
 		t.Setenv("SEAGULL_CHAOS_AGENT_BACKEND", backend)
-		t.Cleanup(func() { _, _ = i.composeOutput("rm", "--stop", "--force", "--volumes", agentHostService) })
-		i.compose(t, "up", "--detach", "--wait", agentHostService)
-		command = exec.Command("sh", slices.Concat([]string{"-c", "exec " + i.composer + ` "$@"`, "compose", "exec", "-T", agentHostService, "/gate/native.test"},
+		t.Cleanup(func() { _, _ = i.ComposeOutput("rm", "--stop", "--force", "--volumes", agentHostService) })
+		i.Compose(t, "up", "--detach", "--wait", agentHostService)
+		command = exec.Command("sh", slices.Concat([]string{"-c", "exec " + i.Composer + ` "$@"`, "compose", "exec", "-T", agentHostService, "/gate/native.test"},
 			arguments, []string{"-package", "/gate/" + g.pkg, "-backend", "/backend"})...)
 		journalOf = func() ([]byte, error) {
-			return i.composeOutput(slices.Concat([]string{"exec", "-T", agentHostService}, journal)...)
+			return i.ComposeOutput(slices.Concat([]string{"exec", "-T", agentHostService}, journal)...)
 		}
 	}
-	logged := filepath.Join(i.logs, strings.NewReplacer("/", "_", " ", "_").Replace(t.Name()))
+	logged := filepath.Join(i.Logs, strings.NewReplacer("/", "_", " ", "_").Replace(t.Name()))
 	t.Cleanup(func() {
 		if !t.Failed() {
 			return
@@ -316,16 +317,16 @@ func (n *nativeTest) stop() {
 func (l *agentLoop) outage(t *testing.T) (time.Time, time.Time) {
 	t.Helper()
 	stopped := time.Now()
-	l.compose(t, "pause", "redpanda")
+	l.Compose(t, "pause", "redpanda")
 	l.heal(t, "unpause", "redpanda")
 	time.Sleep(time.Until(stopped.Add(hungOutage)))
-	l.compose(t, "unpause", "redpanda")
-	l.awaitBackbone(t, 2*time.Minute)
-	l.compose(t, "kill", "redpanda")
+	l.Compose(t, "unpause", "redpanda")
+	l.AwaitBackbone(t, 2*time.Minute)
+	l.Compose(t, "kill", "redpanda")
 	l.heal(t, "start", "redpanda")
 	time.Sleep(shortOutage)
-	l.compose(t, "start", "redpanda")
-	l.awaitBackbone(t, 2*time.Minute)
+	l.Compose(t, "start", "redpanda")
+	l.AwaitBackbone(t, 2*time.Minute)
 	started := time.Now()
 	if err := os.WriteFile(filepath.Join(l.backend, brokerRestarted), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -388,9 +389,9 @@ func (l *agentLoop) account(t *testing.T, report agentReport) agentLedger {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	var lag float64
-	if !awaitCondition(ctx, time.Second, func() bool {
+	if !harness.AwaitCondition(ctx, time.Second, func() bool {
 		var err error
-		lag, err = l.writer.read("seagull_backbone_consumer_lag_records", map[string]string{"topic": topic})
+		lag, err = l.writer.Read("seagull_backbone_consumer_lag_records", map[string]string{"topic": topic})
 		return err == nil && lag == 0
 	}) {
 		t.Errorf("the event writer committed the end of %s and still reports a lag of %v records", topic, lag)
@@ -486,7 +487,7 @@ func (l *agentLoop) account(t *testing.T, report agentReport) agentLedger {
 
 func (l *agentLoop) kept(t *testing.T) (map[string]int, uint64) {
 	t.Helper()
-	inspect := l.inspector(t)
+	inspect := l.Inspector(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	result, err := inspect.Query(ctx, "SELECT event_id, count() FROM security_events FINAL WHERE tenant_id = ? GROUP BY event_id", l.owner)
@@ -515,28 +516,28 @@ func (l *agentLoop) kept(t *testing.T) (map[string]int, uint64) {
 
 func (l *agentLoop) outageWasSaid(t *testing.T) {
 	t.Helper()
-	l.gateway.awaitReady(t, time.Minute)
-	if !l.gateway.book.sequence("readiness_changed", degraded("backbone"), ready) {
+	l.gateway.AwaitReady(t, time.Minute)
+	if !l.gateway.Book.Sequence("readiness_changed", degraded("backbone"), ready) {
 		t.Error("the gateway's readiness never said the backbone was away and then that it was back")
 	}
 	notDurable := 0
-	for _, entry := range l.gateway.book.events("batch_not_durable") {
+	for _, entry := range l.gateway.Book.Events("batch_not_durable") {
 		if entry["stream"] == "events" {
 			notDurable++
 		}
 	}
-	unavailable := l.gateway.metric(t, "seagull_ingest_batches_total", map[string]string{"outcome": "unavailable"})
-	stale := l.gateway.metric(t, "seagull_ingest_rejections_total", map[string]string{"reason": "roster_stale"})
+	unavailable := l.gateway.Metric(t, "seagull_ingest_batches_total", map[string]string{"outcome": "unavailable"})
+	stale := l.gateway.Metric(t, "seagull_ingest_rejections_total", map[string]string{"reason": "roster_stale"})
 	if int(unavailable) != notDurable {
 		t.Errorf("seagull_ingest_batches_total{outcome=\"unavailable\"} is %v and batch_not_durable named %d batches of events", unavailable, notDurable)
 	}
 	if unavailable+stale == 0 {
 		t.Error("the gateway refused no batch of the agent's events while the broker was away")
 	}
-	if starts, exits := l.gateway.runs(); starts != 1 {
+	if starts, exits := l.gateway.Runs(); starts != 1 {
 		t.Errorf("the gateway was started %d times to ride out the broker's outage: %v", starts, exits)
 	}
-	writerStarts, _ := l.writer.runs()
+	writerStarts, _ := l.writer.Runs()
 	t.Logf("the gateway refused %v batches of events as not durable and %v on a stale roster; the event writer was started %d times",
 		unavailable, stale, writerStarts)
 }
@@ -546,7 +547,7 @@ func (g agentGate) record(t *testing.T, l *agentLoop, report agentReport, ledger
 	if g.evidence == "" || t.Failed() {
 		return
 	}
-	built, err := buildinfo.ReadFile(filepath.Join(l.binaries, "ingest-gateway"))
+	built, err := buildinfo.ReadFile(filepath.Join(l.Binaries, "ingest-gateway"))
 	if err != nil {
 		t.Fatalf("read how the gateway was built: %v", err)
 	}
@@ -559,7 +560,7 @@ func (g agentGate) record(t *testing.T, l *agentLoop, report agentReport, ledger
 	if contracts == "" {
 		t.Fatalf("the gateway was built with no version of %s", contractsModule)
 	}
-	said, err := exec.Command("sh", "-c", l.composer+` "$@"`, "compose", "config", "--format", "json").Output()
+	said, err := exec.Command("sh", "-c", l.Composer+` "$@"`, "compose", "config", "--format", "json").Output()
 	if err != nil {
 		t.Fatalf("read the images the project runs: %v", err)
 	}

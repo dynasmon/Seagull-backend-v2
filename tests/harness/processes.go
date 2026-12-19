@@ -1,6 +1,6 @@
 //go:build chaos
 
-package chaos_test
+package harness
 
 import (
 	"bytes"
@@ -33,12 +33,12 @@ const (
 // whenever it exits, as Compose's `restart: unless-stopped` starts its
 // container: after a delay that doubles to a ceiling, and from the first delay
 // again once a run lasted.
-type process struct {
-	name   string
+type Process struct {
+	Name   string
 	binary string
 	env    []string
 	ops    string
-	book   *logBook
+	Book   *LogBook
 
 	mu      sync.Mutex
 	running *os.Process
@@ -49,18 +49,18 @@ type process struct {
 	ended   chan struct{}
 }
 
-func (i *installation) launch(t *testing.T, component string, settings map[string]string) *process {
+func (i *Installation) Launch(t *testing.T, component string, settings map[string]string) *Process {
 	t.Helper()
-	return i.launchAs(t, component, component, settings)
+	return i.LaunchAs(t, component, component, settings)
 }
 
-func (i *installation) launchAs(t *testing.T, name, component string, settings map[string]string) *process {
+func (i *Installation) LaunchAs(t *testing.T, name, component string, settings map[string]string) *Process {
 	t.Helper()
 	settings = maps.Clone(settings)
-	settings["SEAGULL_OPS_ADDRESS"] = freeAddress(t)
+	settings["SEAGULL_OPS_ADDRESS"] = FreeAddress(t)
 	settings["SEAGULL_LOG_FORMAT"] = "json"
-	if i.secured != nil {
-		password, err := i.secured.password(component)
+	if i.Secured != nil {
+		password, err := i.Secured.Password(component)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,16 +68,16 @@ func (i *installation) launchAs(t *testing.T, name, component string, settings m
 	}
 
 	scenario := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
-	file, err := os.Create(filepath.Join(i.logs, scenario+"."+name+".log"))
+	file, err := os.Create(filepath.Join(i.Logs, scenario+"."+name+".log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	started := &process{
-		name:   name,
-		binary: filepath.Join(i.binaries, component),
+	started := &Process{
+		Name:   name,
+		binary: filepath.Join(i.Binaries, component),
 		env:    environment(settings),
 		ops:    settings["SEAGULL_OPS_ADDRESS"],
-		book:   &logBook{file: file},
+		Book:   &LogBook{file: file},
 		ended:  make(chan struct{}),
 	}
 	go started.supervise()
@@ -85,21 +85,21 @@ func (i *installation) launchAs(t *testing.T, name, component string, settings m
 	t.Cleanup(func() {
 		started.stop(t)
 		if t.Failed() {
-			started.book.tail(t, started.name, 30)
+			started.Book.tail(t, started.Name, 30)
 		}
 		_ = file.Close()
 	})
 	return started
 }
 
-func (p *process) supervise() {
+func (p *Process) supervise() {
 	defer close(p.ended)
 	delay := firstRestartDelay
 	for {
 		command := exec.Command(p.binary)
 		command.Env = p.env
-		command.Stdout = &lineWriter{book: p.book}
-		command.Stderr = &lineWriter{book: p.book}
+		command.Stdout = &lineWriter{book: p.Book}
+		command.Stderr = &lineWriter{book: p.Book}
 		command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 
 		began := time.Now()
@@ -129,7 +129,7 @@ func (p *process) supervise() {
 
 // Asked as an orchestrator asks it, so a process says when it stops being ready
 // and when it is ready again, as it would in a deployment.
-func (p *process) probe() {
+func (p *Process) probe() {
 	for {
 		select {
 		case <-p.ended:
@@ -140,13 +140,13 @@ func (p *process) probe() {
 	}
 }
 
-func (p *process) begin(command *exec.Cmd) (bool, error) {
+func (p *Process) begin(command *exec.Cmd) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.halted {
 		return false, nil
 	}
-	p.book.run(p.starts + 1)
+	p.Book.run(p.starts + 1)
 	if err := command.Start(); err != nil {
 		return true, err
 	}
@@ -155,24 +155,24 @@ func (p *process) begin(command *exec.Cmd) (bool, error) {
 	return true, nil
 }
 
-func (p *process) signal(sent syscall.Signal) bool {
+func (p *Process) signal(sent syscall.Signal) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.running != nil && p.running.Signal(sent) == nil
 }
 
-func (p *process) kill(t *testing.T) {
+func (p *Process) Kill(t *testing.T) {
 	t.Helper()
 	if !p.signal(syscall.SIGKILL) {
-		t.Fatalf("%s was not running when it was to be killed", p.name)
+		t.Fatalf("%s was not running when it was to be killed", p.Name)
 	}
 }
 
-func (p *process) freeze() bool { return p.signal(syscall.SIGSTOP) }
+func (p *Process) Freeze() bool { return p.signal(syscall.SIGSTOP) }
 
-func (p *process) thaw() bool { return p.signal(syscall.SIGCONT) }
+func (p *Process) Thaw() bool { return p.signal(syscall.SIGCONT) }
 
-func (p *process) stop(t *testing.T) {
+func (p *Process) stop(t *testing.T) {
 	t.Helper()
 	p.mu.Lock()
 	p.halted = true
@@ -186,23 +186,23 @@ func (p *process) stop(t *testing.T) {
 	case <-time.After(45 * time.Second):
 		p.signal(syscall.SIGKILL)
 		<-p.ended
-		t.Errorf("%s did not stop within 45s of being asked and was killed", p.name)
+		t.Errorf("%s did not stop within 45s of being asked and was killed", p.Name)
 	}
 }
 
-func (p *process) exitTimes() []time.Time {
+func (p *Process) exitTimes() []time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]time.Time(nil), p.exited...)
 }
 
-func (p *process) runs() (int, []string) {
+func (p *Process) Runs() (int, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.starts, append([]string(nil), p.exits...)
 }
 
-func (p *process) get(path string) (int, []byte, error) {
+func (p *Process) get(path string) (int, []byte, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	response, err := client.Get("http://" + p.ops + path)
 	if err != nil {
@@ -213,7 +213,7 @@ func (p *process) get(path string) (int, []byte, error) {
 	return response.StatusCode, body, err
 }
 
-func (p *process) awaitReady(t *testing.T, within time.Duration) {
+func (p *Process) AwaitReady(t *testing.T, within time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for {
@@ -222,26 +222,57 @@ func (p *process) awaitReady(t *testing.T, within time.Duration) {
 			return
 		}
 		if time.Now().After(deadline) {
-			starts, exits := p.runs()
-			t.Fatalf("%s was not ready within %s (%d starts, exits %q): %d %s %v", p.name, within, starts, exits, status, body, err)
+			starts, exits := p.Runs()
+			t.Fatalf("%s was not ready within %s (%d starts, exits %q): %d %s %v", p.Name, within, starts, exits, status, body, err)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
 }
 
-func (p *process) metric(t *testing.T, series string, labels map[string]string) float64 {
+func (p *Process) AwaitLogged(t *testing.T, message string, match func(map[string]any) bool, within time.Duration) {
 	t.Helper()
-	value, err := p.read(series, labels)
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if !AwaitCondition(ctx, 250*time.Millisecond, func() bool { return p.Book.Sequence(message, match) }) {
+		t.Fatalf("%s did not log %s within %s", p.Name, message, within)
+	}
+}
+
+func (p *Process) AwaitExit(t *testing.T, within time.Duration) time.Time {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if !AwaitCondition(ctx, 100*time.Millisecond, func() bool { return len(p.exitTimes()) > 0 }) {
+		t.Fatalf("%s did not exit within %s", p.Name, within)
+	}
+	return p.exitTimes()[0]
+}
+
+func (p *Process) AwaitHolding(t *testing.T, topic string, within time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
+	if !AwaitCondition(ctx, 500*time.Millisecond, func() bool {
+		holding, err := p.Read("seagull_backbone_partitions_held", map[string]string{"topic": topic})
+		return err == nil && holding > 0
+	}) {
+		t.Fatalf("%s was handed no partition of %s within %s", p.Name, topic, within)
+	}
+}
+
+func (p *Process) Metric(t *testing.T, series string, labels map[string]string) float64 {
+	t.Helper()
+	value, err := p.Read(series, labels)
 	if err != nil {
-		t.Fatalf("read %s from %s: %v", series, p.name, err)
+		t.Fatalf("read %s from %s: %v", series, p.Name, err)
 	}
 	return value
 }
 
 // The sum of every sample of a series whose labels include the ones asked for,
 // read from the text exposition the process serves on its operational listener.
-func (p *process) read(series string, labels map[string]string) (float64, error) {
-	values, err := p.matching(series, labels)
+func (p *Process) Read(series string, labels map[string]string) (float64, error) {
+	values, err := p.Matching(series, labels)
 	total := 0.0
 	for _, value := range values {
 		total += value
@@ -249,8 +280,8 @@ func (p *process) read(series string, labels map[string]string) (float64, error)
 	return total, err
 }
 
-func (p *process) matching(series string, labels map[string]string) ([]float64, error) {
-	found, err := p.samples(series)
+func (p *Process) Matching(series string, labels map[string]string) ([]float64, error) {
+	found, err := p.Samples(series)
 	if err != nil {
 		return nil, err
 	}
@@ -258,21 +289,21 @@ func (p *process) matching(series string, labels map[string]string) ([]float64, 
 	for _, held := range found {
 		matches := true
 		for key, wanted := range labels {
-			matches = matches && held.labels[key] == wanted
+			matches = matches && held.Labels[key] == wanted
 		}
 		if matches {
-			values = append(values, held.value)
+			values = append(values, held.Value)
 		}
 	}
 	return values, nil
 }
 
-type metricSample struct {
-	labels map[string]string
-	value  float64
+type Sample struct {
+	Labels map[string]string
+	Value  float64
 }
 
-func (p *process) samples(series string) ([]metricSample, error) {
+func (p *Process) Samples(series string) ([]Sample, error) {
 	status, body, err := p.get("/metrics")
 	if err != nil {
 		return nil, err
@@ -280,14 +311,14 @@ func (p *process) samples(series string) ([]metricSample, error) {
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("the metrics were answered %d", status)
 	}
-	var found []metricSample
+	var found []Sample
 	for line := range strings.Lines(string(body)) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if name, labels, value, ok := sample(line); ok && name == series {
-			found = append(found, metricSample{labels: labels, value: value})
+			found = append(found, Sample{Labels: labels, Value: value})
 		}
 	}
 	return found, nil
@@ -328,7 +359,7 @@ func sample(line string) (string, map[string]string, float64, bool) {
 	return head[:open], labels, value, true
 }
 
-func freeAddress(t *testing.T) string {
+func FreeAddress(t *testing.T) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -347,7 +378,7 @@ type logEntry struct {
 
 // Every line a process wrote on either stream, in order, kept in memory to be
 // asked about and copied to a file for whoever reads a failed run.
-type logBook struct {
+type LogBook struct {
 	mu      sync.Mutex
 	file    *os.File
 	current int
@@ -355,13 +386,13 @@ type logBook struct {
 	dropped int
 }
 
-func (b *logBook) run(index int) {
+func (b *LogBook) run(index int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.current = index
 }
 
-func (b *logBook) add(line []byte) {
+func (b *LogBook) add(line []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, _ = b.file.Write(append(append([]byte(nil), line...), '\n'))
@@ -377,7 +408,7 @@ func (b *logBook) add(line []byte) {
 	b.entries = append(b.entries, entry)
 }
 
-func (b *logBook) events(message string) []map[string]any {
+func (b *LogBook) Events(message string) []map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var found []map[string]any
@@ -389,7 +420,7 @@ func (b *logBook) events(message string) []map[string]any {
 	return found
 }
 
-func (b *logBook) runsSaying(message string) map[int]bool {
+func (b *LogBook) RunsSaying(message string) map[int]bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	said := map[int]bool{}
@@ -401,7 +432,7 @@ func (b *logBook) runsSaying(message string) map[int]bool {
 	return said
 }
 
-func (b *logBook) sequence(message string, steps ...func(map[string]any) bool) bool {
+func (b *LogBook) Sequence(message string, steps ...func(map[string]any) bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(steps) == 0 {
@@ -422,7 +453,7 @@ func (b *logBook) sequence(message string, steps ...func(map[string]any) bool) b
 	return step == len(steps)
 }
 
-func (b *logBook) tail(t *testing.T, name string, lines int) {
+func (b *LogBook) tail(t *testing.T, name string, lines int) {
 	t.Helper()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -433,7 +464,7 @@ func (b *logBook) tail(t *testing.T, name string, lines int) {
 }
 
 type lineWriter struct {
-	book    *logBook
+	book    *LogBook
 	partial []byte
 }
 
@@ -449,7 +480,7 @@ func (w *lineWriter) Write(written []byte) (int, error) {
 	}
 }
 
-func awaitCondition(ctx context.Context, every time.Duration, done func() bool) bool {
+func AwaitCondition(ctx context.Context, every time.Duration, done func() bool) bool {
 	for {
 		if done() {
 			return true

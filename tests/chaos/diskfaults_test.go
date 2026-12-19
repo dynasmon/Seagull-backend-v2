@@ -16,6 +16,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 )
 
 const (
@@ -41,31 +43,31 @@ func TestABrokerWhoseDiskIsFullAcknowledgesNothingAndAdmitsAgainOnceThereIsRoom(
 	small := need(t).onSmallDisk(t, "bdf")
 	path, _ := startEventPathOn(t, small, "bdf", unlinked)
 	probe := small.writeProbe(t)
-	admin := kadm.NewClient(small.client(t))
+	admin := kadm.NewClient(small.Client(t))
 	accepted := map[string]string{"outcome": "accepted"}
 
-	if !path.writer.freeze() {
+	if !path.writer.Freeze() {
 		t.Fatal("the event writer was not running when it was to be frozen")
 	}
-	poison := path.poison(t, path.topics.Events.Name, path.fleet.ids(), poisonedRecords)
+	poison := path.poison(t, path.Topics.Events.Name, path.fleet.ids(), poisonedRecords)
 	filled := small.fillDisk(t)
 	refusing := probe.await(t, kerr.KafkaStorageError, diskNoticed)
-	path.writer.thaw()
+	path.writer.Thaw()
 	t.Logf("the broker refused writes %s after its disk was filled", refusing.Sub(filled).Round(time.Millisecond))
 	path.fleet.awaitEachAnswered(t, "503 backbone_unavailable", time.Minute)
 	held, _ := path.fleet.acknowledgedEvents()
-	counted := path.gateway.metric(t, "seagull_ingest_batches_total", accepted)
+	counted := path.gateway.Metric(t, "seagull_ingest_batches_total", accepted)
 	time.Sleep(fullFor)
-	path.writer.awaitLogged(t, "event_batch_not_durable", quarantineRefused, refusalSaid)
+	path.writer.AwaitLogged(t, "event_batch_not_durable", quarantineRefused, refusalSaid)
 	probe.await(t, kerr.KafkaStorageError, diskNoticed)
 	if now, _ := path.fleet.acknowledgedEvents(); now != held {
 		t.Errorf("the fleet was acknowledged %d events while the broker's disk was full", now-held)
 	}
-	if now := path.gateway.metric(t, "seagull_ingest_batches_total", accepted); now != counted {
+	if now := path.gateway.Metric(t, "seagull_ingest_batches_total", accepted); now != counted {
 		t.Errorf("the gateway counted %v batches accepted while the broker's disk was full", now-counted)
 	}
 	path.committedNothingPast(t, admin, poison)
-	path.saysItIsBehind(t, path.writer, path.topics.Events.Name)
+	path.saysItIsBehind(t, path.writer, path.Topics.Events.Name)
 
 	freed := small.makeRoom(t)
 	taking := probe.await(t, nil, diskNoticed)
@@ -81,7 +83,7 @@ func TestABrokerWhoseDiskIsFullAcknowledgesNothingAndAdmitsAgainOnceThereIsRoom(
 	path.account(t)
 	path.refusalWasSaid(t)
 	path.quarantinedOnceThereWasRoom(t, poison, freed)
-	if retried := path.writer.metric(t, "seagull_eventstore_batches_total", map[string]string{"outcome": "retried"}); retried == 0 {
+	if retried := path.writer.Metric(t, "seagull_eventstore_batches_total", map[string]string{"outcome": "retried"}); retried == 0 {
 		t.Error("seagull_eventstore_batches_total{outcome=\"retried\"} did not grow while the quarantine was refused")
 	}
 	steady(t, path.gateway, path.writer)
@@ -93,7 +95,7 @@ func TestAnEngineWhoseDetectionsTheBrokerRefusesPublishesEachOnceThereIsRoom(t *
 	probe := small.writeProbe(t)
 	engine := path.engines[0]
 
-	if !engine.freeze() {
+	if !engine.Freeze() {
 		t.Fatal("the analysis engine was not running when it was to be frozen")
 	}
 	path.fleet.awaitProgress(t, path.progress, time.Minute)
@@ -101,8 +103,8 @@ func TestAnEngineWhoseDetectionsTheBrokerRefusesPublishesEachOnceThereIsRoom(t *
 	probe.await(t, kerr.KafkaStorageError, diskNoticed)
 	before := path.ends(t, path.own.Detections.Name)
 	committed := path.engineCommitted(t)
-	engine.thaw()
-	engine.awaitLogged(t, "detections_not_durable", nil, refusalSaid)
+	engine.Thaw()
+	engine.AwaitLogged(t, "detections_not_durable", nil, refusalSaid)
 	time.Sleep(fullFor)
 	probe.await(t, kerr.KafkaStorageError, diskNoticed)
 	if now := path.engineCommitted(t); !maps.Equal(now, committed) {
@@ -118,7 +120,7 @@ func TestAnEngineWhoseDetectionsTheBrokerRefusesPublishesEachOnceThereIsRoom(t *
 	path.fleet.awaitProgress(t, path.progress, 2*time.Minute)
 
 	path.audit(t)
-	if retried := engine.metric(t, "seagull_detection_batches_total", map[string]string{"outcome": "retried"}); retried == 0 {
+	if retried := engine.Metric(t, "seagull_detection_batches_total", map[string]string{"outcome": "retried"}); retried == 0 {
 		t.Error("seagull_detection_batches_total{outcome=\"retried\"} did not grow while the broker refused the detections")
 	}
 	steady(t, path.gateway, engine, path.detectionWriter, path.alertWriter)
@@ -126,11 +128,15 @@ func TestAnEngineWhoseDetectionsTheBrokerRefusesPublishesEachOnceThereIsRoom(t *
 
 func (i *installation) onSmallDisk(t *testing.T, scenario string) *installation {
 	t.Helper()
-	t.Cleanup(func() { _, _ = i.composeOutput("rm", "--stop", "--force", smallDiskBroker) })
-	i.compose(t, "up", "--detach", "--wait", smallDiskBroker)
+	t.Cleanup(func() { _, _ = i.ComposeOutput("rm", "--stop", "--force", smallDiskBroker) })
+	i.Compose(t, "up", "--detach", "--wait", smallDiskBroker)
+	reached, err := i.Reaching(i.smallDisk, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	small := *i
-	small.brokers = i.smallDisk
-	if err := small.prepareBackbone(smallDiskBroker, fmt.Sprintf("chaos.%s.%s.backbone-migrator", i.run, scenario)); err != nil {
+	small.Installation = reached
+	if err := small.PrepareBackbone(smallDiskBroker, fmt.Sprintf("chaos.%s.%s.backbone-migrator", i.Run, scenario)); err != nil {
 		t.Fatal(err)
 	}
 	return &small
@@ -142,7 +148,7 @@ func (i *installation) onSmallDisk(t *testing.T, scenario string) *installation 
 // to keep running.
 func (i *installation) fillDisk(t *testing.T) time.Time {
 	t.Helper()
-	said, err := i.composeOutput("exec", "-T", smallDiskBroker, "rpk", "cluster", "config", "get", "storage_min_free_bytes")
+	said, err := i.ComposeOutput("exec", "-T", smallDiskBroker, "rpk", "cluster", "config", "get", "storage_min_free_bytes")
 	if err != nil {
 		t.Fatalf("read the free space floor of %s: %v\n%s", smallDiskBroker, err, said)
 	}
@@ -151,7 +157,7 @@ func (i *installation) fillDisk(t *testing.T) time.Time {
 		t.Fatalf("the free space floor of %s reads %q: %v", smallDiskBroker, said, err)
 	}
 	fill := `fallocate -l "$(( $(df -B1 --output=avail "$1" | tail -n 1) - $2 ))" "$1/ballast" && df -B1 --output=avail "$1" | tail -n 1`
-	if said, err = i.composeOutput("exec", "-T", smallDiskBroker, "sh", "-c", fill, "fill", smallDiskData, strconv.FormatInt(floor/2, 10)); err != nil {
+	if said, err = i.ComposeOutput("exec", "-T", smallDiskBroker, "sh", "-c", fill, "fill", smallDiskData, strconv.FormatInt(floor/2, 10)); err != nil {
 		t.Fatalf("fill the disk of %s: %v\n%s", smallDiskBroker, err, said)
 	}
 	filled := time.Now()
@@ -165,7 +171,7 @@ func (i *installation) fillDisk(t *testing.T) time.Time {
 
 func (i *installation) makeRoom(t *testing.T) time.Time {
 	t.Helper()
-	i.compose(t, "exec", "-T", smallDiskBroker, "rm", smallDiskData+"/ballast")
+	i.Compose(t, "exec", "-T", smallDiskBroker, "rm", smallDiskData+"/ballast")
 	return time.Now()
 }
 
@@ -177,17 +183,17 @@ type writeProbe struct {
 // the probe reads is what the broker answered.
 func (i *installation) writeProbe(t *testing.T) *writeProbe {
 	t.Helper()
-	topic := fmt.Sprintf("chaos.%s.writes", i.run)
+	topic := fmt.Sprintf("chaos.%s.writes", i.Run)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	created, err := kadm.NewClient(i.client(t)).CreateTopic(ctx, 1, 1, nil, topic)
+	created, err := kadm.NewClient(i.Client(t)).CreateTopic(ctx, 1, 1, nil, topic)
 	if err == nil {
 		err = created.Err
 	}
 	if err != nil {
 		t.Fatalf("create %s: %v", topic, err)
 	}
-	return &writeProbe{client: i.client(t,
+	return &writeProbe{client: i.Client(t,
 		kgo.DefaultProduceTopic(topic),
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.DisableIdempotentWrite(),
@@ -200,7 +206,7 @@ func (w *writeProbe) await(t *testing.T, wanted error, within time.Duration) tim
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	var answer error
-	said := awaitCondition(ctx, 250*time.Millisecond, func() bool {
+	said := harness.AwaitCondition(ctx, 250*time.Millisecond, func() bool {
 		asked, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		answer = w.client.ProduceSync(asked, &kgo.Record{Value: []byte("probe")}).FirstErr()
@@ -216,7 +222,7 @@ func (f *fleet) awaitAcknowledgedPast(t *testing.T, events int, within time.Dura
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	past := awaitCondition(ctx, 100*time.Millisecond, func() bool {
+	past := harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
 		now, _ := f.acknowledgedEvents()
 		return now > events || f.failures() != nil
 	})
@@ -227,15 +233,6 @@ func (f *fleet) awaitAcknowledgedPast(t *testing.T, events int, within time.Dura
 		t.Fatalf("the fleet was acknowledged no event past the %d it held within %s; answers: %v", events, within, f.answers())
 	}
 	return time.Now()
-}
-
-func (p *process) awaitLogged(t *testing.T, message string, match func(map[string]any) bool, within time.Duration) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), within)
-	defer cancel()
-	if !awaitCondition(ctx, 250*time.Millisecond, func() bool { return p.book.sequence(message, match) }) {
-		t.Fatalf("%s did not log %s within %s", p.name, message, within)
-	}
 }
 
 func quarantineRefused(entry map[string]any) bool {
@@ -266,11 +263,11 @@ func (p *eventPath) quarantinedOnceThereWasRoom(t *testing.T, poison []position,
 			return entry["reason"] == "undecodable" &&
 				entry["partition"] == float64(placed.partition) && entry["offset"] == float64(placed.offset)
 		}
-		if !p.writer.book.sequence("event_quarantined", loggedAfter(freed, quarantined)) {
+		if !p.writer.Book.Sequence("event_quarantined", loggedAfter(freed, quarantined)) {
 			t.Errorf("the record at partition %d offset %d was not quarantined once there was room, or was before", placed.partition, placed.offset)
 		}
 	}
-	if counted := p.writer.metric(t, "seagull_backbone_records_quarantined_total", map[string]string{"topic": p.topics.Events.Name}); int(counted) < len(poison) {
+	if counted := p.writer.Metric(t, "seagull_backbone_records_quarantined_total", map[string]string{"topic": p.Topics.Events.Name}); int(counted) < len(poison) {
 		t.Errorf("seagull_backbone_records_quarantined_total counts %v of the %d records no writer can decode", counted, len(poison))
 	}
 }
@@ -286,23 +283,23 @@ func (p *detectionPath) engineCommitted(t *testing.T) map[int32]int64 {
 	return committed
 }
 
-func (i *installation) saysItIsBehind(t *testing.T, reader *process, topic string) {
+func (i *installation) saysItIsBehind(t *testing.T, reader *harness.Process, topic string) {
 	t.Helper()
-	ages, err := reader.matching("seagull_backbone_consumer_lag_seconds", map[string]string{"topic": topic})
+	ages, err := reader.Matching("seagull_backbone_consumer_lag_seconds", map[string]string{"topic": topic})
 	if err != nil || len(ages) == 0 || slices.Max(ages) < stuckReading.Seconds() {
 		t.Errorf("%s, whose writes the broker refused for %s, says it is %v seconds behind on %s, want at least %s: %v",
-			reader.name, fullFor, ages, topic, stuckReading, err)
+			reader.Name, fullFor, ages, topic, stuckReading, err)
 	}
 }
 
-func steady(t *testing.T, components ...*process) {
+func steady(t *testing.T, components ...*harness.Process) {
 	t.Helper()
 	for _, component := range components {
-		if component.book.sequence("readiness_changed", func(entry map[string]any) bool { return entry["status"] != "ok" }) {
-			t.Errorf("%s said it was not ready while the backbone still answered it", component.name)
+		if component.Book.Sequence("readiness_changed", func(entry map[string]any) bool { return entry["status"] != "ok" }) {
+			t.Errorf("%s said it was not ready while the backbone still answered it", component.Name)
 		}
-		if starts, exits := component.runs(); starts != 1 {
-			t.Errorf("%s was started %d times while the backbone still answered it: %v", component.name, starts, exits)
+		if starts, exits := component.Runs(); starts != 1 {
+			t.Errorf("%s was started %d times while the backbone still answered it: %v", component.Name, starts, exits)
 		}
 	}
 }

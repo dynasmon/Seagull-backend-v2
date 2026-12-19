@@ -21,6 +21,7 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/inventory"
 	"github.com/dynasmon/Seagull-backend-v2/internal/vulnerability"
 	"github.com/dynasmon/Seagull-backend-v2/tests/fixtures"
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 	inventoryv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/inventory/v1"
 	vulnerabilityv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/vulnerability/v1"
@@ -64,16 +65,16 @@ type matcherPath struct {
 	inventory      string
 	findings       string
 	quarantines    []string
-	projector      *process
-	advisoryWriter *process
-	findingWriter  *process
-	matcher        *process
+	projector      *harness.Process
+	advisoryWriter *harness.Process
+	findingWriter  *harness.Process
+	matcher        *harness.Process
 	decided        *tap
 }
 
 func startMatcherPath(t *testing.T, i *installation) *matcherPath {
 	t.Helper()
-	settings := i.backboneOfItsOwn(t, "vm", map[string]string{
+	settings := i.BackboneOfItsOwn(t, "vm", map[string]string{
 		"SEAGULL_BACKBONE_INVENTORY_TOPIC":             "inventory",
 		"SEAGULL_BACKBONE_INVENTORY_QUARANTINE_TOPIC":  "inventory-quarantine",
 		"SEAGULL_BACKBONE_ADVISORIES_TOPIC":            "advisories",
@@ -81,22 +82,22 @@ func startMatcherPath(t *testing.T, i *installation) *matcherPath {
 		"SEAGULL_BACKBONE_FINDINGS_TOPIC":              "findings",
 		"SEAGULL_BACKBONE_FINDINGS_QUARANTINE_TOPIC":   "findings-quarantine",
 	})
-	topology, err := topologyOf(settings)
+	topology, err := harness.TopologyOf(settings)
 	if err != nil {
 		t.Fatalf("declare the topics of the matcher's path: %v", err)
 	}
 	path := &matcherPath{
-		watch:       watch{installation: i, admin: kadm.NewClient(i.client(t))},
-		prefix:      fmt.Sprintf("c%s-vm-", i.run),
+		watch:       watch{installation: i, admin: kadm.NewClient(i.Client(t))},
+		prefix:      fmt.Sprintf("c%s-vm-", i.Run),
 		inventory:   topology.Inventory.Name,
 		findings:    topology.Findings.Name,
 		quarantines: []string{topology.InventoryQuarantine.Name, topology.AdvisoriesQuarantine.Name, topology.FindingsQuarantine.Name},
 	}
-	start := func(component broker.Component, store string) *process {
+	start := func(component broker.Component, store string) *harness.Process {
 		own := maps.Clone(settings)
-		maps.Copy(own, i.storeFor(store, string(component)))
-		started := i.launch(t, string(component), own)
-		started.awaitReady(t, time.Minute)
+		maps.Copy(own, i.StoreFor(store, string(component)))
+		started := i.Launch(t, string(component), own)
+		started.AwaitReady(t, time.Minute)
 		return started
 	}
 	path.projector = start(broker.InventoryProjector, "SEAGULL_INVENTORY_STORE")
@@ -130,7 +131,7 @@ func basisOf(record *vulnerabilityv1.FindingRecord) (string, time.Time) {
 
 func (p *matcherPath) advise(t *testing.T, topic broker.Topic) {
 	t.Helper()
-	publisher, err := broker.NewAdvisories(p.publishing(t, topic))
+	publisher, err := broker.NewAdvisories(p.Publishing(t, topic))
 	if err != nil {
 		t.Fatalf("build an advisory publisher: %v", err)
 	}
@@ -206,7 +207,7 @@ type scanFeed struct {
 
 func (p *matcherPath) startScans(t *testing.T) *scanFeed {
 	t.Helper()
-	client := p.client(t, kgo.DefaultProduceTopic(p.inventory))
+	client := p.Client(t, kgo.DefaultProduceTopic(p.inventory))
 	scans := &scanFeed{assets: map[string]*scanned{}, quit: make(chan struct{}), done: make(chan struct{})}
 	go scans.run(client, p)
 	t.Cleanup(scans.ended)
@@ -353,7 +354,7 @@ func (f *scanFeed) awaitUpgraded(t *testing.T, within time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	var waiting []string
-	upgraded := awaitCondition(ctx, time.Second, func() bool {
+	upgraded := harness.AwaitCondition(ctx, time.Second, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		waiting = waiting[:0]
@@ -421,11 +422,11 @@ func (p *matcherPath) decidedPastTheCommit(scans *scanFeed) effectSeen {
 	}
 }
 
-func (p *matcherPath) holdOwner(t *testing.T, scans *scanFeed, owner *process, group string) {
+func (p *matcherPath) holdOwner(t *testing.T, scans *scanFeed, owner *harness.Process, group string) {
 	t.Helper()
 	waitedOn := func() int {
 		said := 0
-		for _, entry := range p.matcher.book.events("owner_not_settled") {
+		for _, entry := range p.matcher.Book.Events("owner_not_settled") {
 			if entry["group"] == group {
 				said++
 			}
@@ -436,32 +437,32 @@ func (p *matcherPath) holdOwner(t *testing.T, scans *scanFeed, owner *process, g
 	p.awaitCommittedTo(t, matcherGroup, p.inventory, p.ends(t, p.inventory), 2*time.Minute)
 	p.awaitCommittedTo(t, broker.FindingWriter.Group(), p.findings, p.ends(t, p.findings), 2*time.Minute)
 	before := waitedOn()
-	if !owner.freeze() {
-		t.Fatalf("%s was not running when it was to be frozen", owner.name)
+	if !owner.Freeze() {
+		t.Fatalf("%s was not running when it was to be frozen", owner.Name)
 	}
 	scans.hold(false)
 	frozen := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), ownerHold)
-	said := awaitCondition(ctx, 250*time.Millisecond, func() bool { return waitedOn() > before })
+	said := harness.AwaitCondition(ctx, 250*time.Millisecond, func() bool { return waitedOn() > before })
 	cancel()
-	if !owner.thaw() {
-		t.Fatalf("%s was not running when it was to be thawed", owner.name)
+	if !owner.Thaw() {
+		t.Fatalf("%s was not running when it was to be thawed", owner.Name)
 	}
 	if !said {
 		t.Errorf("the matcher did not say it waited on %s, frozen for %s", group, ownerHold)
 		return
 	}
-	t.Logf("%s frozen for %s until the matcher said it waited on it", owner.name, time.Since(frozen).Round(time.Millisecond))
+	t.Logf("%s frozen for %s until the matcher said it waited on it", owner.Name, time.Since(frozen).Round(time.Millisecond))
 
 	ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	settled := awaitCondition(ctx, time.Second, func() bool {
-		waits, err := p.matcher.read("seagull_matching_settle_seconds_count", map[string]string{"owner": group})
-		short, failure := p.matcher.read("seagull_matching_settle_seconds_bucket", map[string]string{"owner": group, "le": "30"})
+	settled := harness.AwaitCondition(ctx, time.Second, func() bool {
+		waits, err := p.matcher.Read("seagull_matching_settle_seconds_count", map[string]string{"owner": group})
+		short, failure := p.matcher.Read("seagull_matching_settle_seconds_bucket", map[string]string{"owner": group, "le": "30"})
 		return err == nil && failure == nil && waits > short
 	})
 	if !settled {
-		t.Errorf("seagull_matching_settle_seconds{owner=%q} observed no wait past 30s within 2 minutes of %s being thawed", group, owner.name)
+		t.Errorf("seagull_matching_settle_seconds{owner=%q} observed no wait past 30s within 2 minutes of %s being thawed", group, owner.Name)
 	}
 }
 
@@ -500,9 +501,9 @@ func (p *matcherPath) account(t *testing.T, scans *scanFeed) {
 			t.Errorf("%s holds %d records an owner refused", quarantine, quarantined)
 		}
 	}
-	for _, owner := range []*process{p.projector, p.advisoryWriter, p.findingWriter} {
-		if starts, exits := owner.runs(); starts != 1 {
-			t.Errorf("%s was started %d times while only the matcher was killed: %v", owner.name, starts, exits)
+	for _, owner := range []*harness.Process{p.projector, p.advisoryWriter, p.findingWriter} {
+		if starts, exits := owner.Runs(); starts != 1 {
+			t.Errorf("%s was started %d times while only the matcher was killed: %v", owner.Name, starts, exits)
 		}
 	}
 }
@@ -580,7 +581,7 @@ func (p *matcherPath) decisionsHold(t *testing.T, fed map[string]scanned, proble
 
 func (p *matcherPath) storeHolds(t *testing.T, fed map[string]scanned, problems map[string][]string) {
 	t.Helper()
-	inspect := p.inspector(t)
+	inspect := p.Inspector(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 

@@ -14,6 +14,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/dynasmon/Seagull-backend-v2/tests/harness"
 	detectionv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/detection/v1"
 	eventv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/event/v1"
 )
@@ -41,7 +42,7 @@ type tap struct {
 
 func (i *installation) startTap(t *testing.T, topic string, read func([]byte) (tapped, bool)) *tap {
 	t.Helper()
-	reader := i.client(t, kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	reader := i.Client(t, kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	tapping := &tap{topic: topic, read: read, next: map[int32]int64{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -96,7 +97,7 @@ func (tp *tap) awaitEnd(ctx context.Context, admin *kadm.Client) error {
 	}
 	ends := map[int32]int64{}
 	listed.Each(func(end kadm.ListedOffset) { ends[end.Partition] = end.Offset })
-	reached := awaitCondition(ctx, 50*time.Millisecond, func() bool {
+	reached := harness.AwaitCondition(ctx, 50*time.Millisecond, func() bool {
 		tp.mu.Lock()
 		defer tp.mu.Unlock()
 		for partition, end := range ends {

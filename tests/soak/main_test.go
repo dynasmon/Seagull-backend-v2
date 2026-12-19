@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ type soak struct {
 	validity time.Duration
 	results  string
 	commit   string
+	leg      string
 }
 
 var installed *soak
@@ -52,15 +54,26 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) (int, error) {
 	settings := map[string]string{}
-	for _, name := range []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE", "ALERT_STORE", "DURATION", "RESULTS", "COMMIT"} {
+	names := []string{"BINARIES", "LOGS", "COMPOSE", "BROKERS", "EVENT_STORE", "ALERT_STORE", "RESULTS", "COMMIT"}
+	leg := strings.TrimSpace(os.Getenv("SEAGULL_SOAK_LEG"))
+	if leg == "" {
+		names = append(names, "DURATION")
+	}
+	for _, name := range names {
 		settings[name] = strings.TrimSpace(os.Getenv("SEAGULL_SOAK_" + name))
 		if settings[name] == "" {
 			return m.Run(), nil
 		}
 	}
-	duration, err := time.ParseDuration(settings["DURATION"])
-	if err != nil || duration <= 0 {
-		return 0, fmt.Errorf("SEAGULL_SOAK_DURATION is %q, which is no duration to soak for", settings["DURATION"])
+	duration := legLength
+	if leg == "" {
+		parsed, err := time.ParseDuration(settings["DURATION"])
+		if err != nil || parsed <= 0 {
+			return 0, fmt.Errorf("SEAGULL_SOAK_DURATION is %q, which is no duration to soak for", settings["DURATION"])
+		}
+		duration = parsed
+	} else if !slices.Contains(legs, leg) {
+		return 0, fmt.Errorf("SEAGULL_SOAK_LEG is %q, which is none of the legs %v of a comparison", leg, legs)
 	}
 	material, err := os.MkdirTemp("", "seagull-soak-")
 	if err != nil {
@@ -84,7 +97,7 @@ func run(m *testing.M) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	installed = &soak{Installation: prepared, duration: duration, validity: validity, results: settings["RESULTS"], commit: settings["COMMIT"]}
+	installed = &soak{Installation: prepared, duration: duration, validity: validity, results: settings["RESULTS"], commit: settings["COMMIT"], leg: leg}
 
 	// The run is bounded by its duration rather than by go test's timeout, so
 	// SOAK_DURATION is the one knob: past it and the drain, every stack is dumped.
@@ -98,8 +111,16 @@ func run(m *testing.M) (int, error) {
 
 func need(t *testing.T) *soak {
 	t.Helper()
-	if installed == nil {
+	if installed == nil || installed.leg != "" {
 		t.Skip("make test-soak builds the executables and starts the project this suite soaks")
+	}
+	return installed
+}
+
+func needLeg(t *testing.T) *soak {
+	t.Helper()
+	if installed == nil || installed.leg == "" {
+		t.Skip("make test-soak-compare runs each leg of a comparison on stores of its own")
 	}
 	return installed
 }

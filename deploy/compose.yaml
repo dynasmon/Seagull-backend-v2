@@ -60,6 +60,13 @@ x-hardening: &hardening
   security_opt:
     - no-new-privileges:true
 
+configs:
+  clickhouse-logging:
+    content: |
+      <clickhouse>
+        <logger><level>warning</level></logger>
+      </clickhouse>
+
 networks:
   backbone:
     internal: true
@@ -133,6 +140,9 @@ services:
         hard: 262144
     volumes:
       - clickhouse:/var/lib/clickhouse
+    configs:
+      - source: clickhouse-logging
+        target: /etc/clickhouse-server/config.d/logging.xml
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://$$(hostname):8123/ping || exit 1"]
       interval: 5s

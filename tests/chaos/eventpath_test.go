@@ -33,6 +33,7 @@ const (
 	// (SEAGULL_READINESS_TIMEOUT), with room for a loaded runner.
 	readinessBound = 5*time.Second + 500*time.Millisecond + 2*time.Second + 2500*time.Millisecond
 	steadyEvents   = 10 * eventsPerBatch * fleetSize
+	loggedWithin   = 10 * time.Second
 )
 
 // The event path of one scenario: a gateway and an event writer of their own,
@@ -252,7 +253,7 @@ func (p *eventPath) backboneOutageWasSaid(t *testing.T) {
 	t.Helper()
 	p.refusalWasSaid(t)
 	p.gateway.AwaitReady(t, time.Minute)
-	if !p.gateway.Book.Sequence("readiness_changed", degraded("backbone"), ready) {
+	if !readinessSaid(p.gateway, degraded("backbone"), ready) {
 		t.Error("the gateway's readiness never said the backbone was away and then that it was back")
 	}
 }
@@ -330,7 +331,7 @@ func (p *eventPath) storeOutageWasSaid(t *testing.T) {
 		t.Error("seagull_eventstore_batches_total{outcome=\"retried\"} did not grow while the store was away")
 	}
 	p.writer.AwaitReady(t, time.Minute)
-	if !p.writer.Book.Sequence("readiness_changed", degraded("event-store"), ready) {
+	if !readinessSaid(p.writer, degraded("event-store"), ready) {
 		t.Error("the event writer's readiness never said the store was away and then that it was back")
 	}
 	if starts, exits := p.writer.Runs(); starts != 1 {
@@ -446,3 +447,11 @@ func degraded(check string) func(map[string]any) bool {
 }
 
 func ready(entry map[string]any) bool { return entry["status"] == "ok" }
+
+func readinessSaid(process *harness.Process, steps ...func(map[string]any) bool) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), loggedWithin)
+	defer cancel()
+	return harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
+		return process.Book.Sequence("readiness_changed", steps...)
+	})
+}

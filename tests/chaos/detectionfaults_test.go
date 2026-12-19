@@ -332,7 +332,7 @@ func (p *detectionPath) alertStoreOutageWasSaid(t *testing.T) {
 		t.Error("seagull_alertstore_batches_total{outcome=\"retried\"} did not grow while the store was away")
 	}
 	p.alertWriter.AwaitReady(t, time.Minute)
-	if !p.alertWriter.Book.Sequence("readiness_changed", degraded("alert-store"), ready) {
+	if !readinessSaid(p.alertWriter, degraded("alert-store"), ready) {
 		t.Error("the alert writer's readiness never said the store was away and then that it was back")
 	}
 	for _, component := range append([]*harness.Process{p.gateway, p.detectionWriter, p.alertWriter}, p.engines...) {

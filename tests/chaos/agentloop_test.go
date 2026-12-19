@@ -538,7 +538,7 @@ func (l *agentLoop) kept(t *testing.T) (map[string]int, uint64) {
 func (l *agentLoop) outageWasSaid(t *testing.T) {
 	t.Helper()
 	l.gateway.AwaitReady(t, time.Minute)
-	if !l.gateway.Book.Sequence("readiness_changed", degraded("backbone"), ready) {
+	if !readinessSaid(l.gateway, degraded("backbone"), ready) {
 		t.Error("the gateway's readiness never said the backbone was away and then that it was back")
 	}
 	notDurable := 0

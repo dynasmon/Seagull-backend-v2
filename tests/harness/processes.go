@@ -47,6 +47,7 @@ type Process struct {
 	exits   []string
 	exited  []time.Time
 	ended   chan struct{}
+	held    chan struct{}
 }
 
 func (i *Installation) Launch(t *testing.T, component string, settings map[string]string) *Process {
@@ -114,10 +115,15 @@ func (p *Process) supervise() {
 		p.running = nil
 		p.exits = append(p.exits, fmt.Sprintf("%v after %s", err, time.Since(began).Round(time.Millisecond)))
 		p.exited = append(p.exited, time.Now())
-		halted := p.halted
+		halted, held := p.halted, p.held
 		p.mu.Unlock()
 		if halted {
 			return
+		}
+		if held != nil {
+			<-held
+			delay = firstRestartDelay
+			continue
 		}
 		if time.Since(began) >= steadyRun {
 			delay = firstRestartDelay
@@ -172,10 +178,37 @@ func (p *Process) Freeze() bool { return p.signal(syscall.SIGSTOP) }
 
 func (p *Process) Thaw() bool { return p.signal(syscall.SIGCONT) }
 
+func (p *Process) Hold() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.halted || p.held != nil || p.running == nil {
+		return false
+	}
+	p.held = make(chan struct{})
+	if p.running.Signal(syscall.SIGTERM) != nil {
+		p.held = nil
+		return false
+	}
+	return true
+}
+
+func (p *Process) Release() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.held != nil {
+		close(p.held)
+		p.held = nil
+	}
+}
+
 func (p *Process) stop(t *testing.T) {
 	t.Helper()
 	p.mu.Lock()
 	p.halted = true
+	if p.held != nil {
+		close(p.held)
+		p.held = nil
+	}
 	if p.running != nil {
 		_ = p.running.Signal(syscall.SIGTERM)
 		_ = p.running.Signal(syscall.SIGCONT)

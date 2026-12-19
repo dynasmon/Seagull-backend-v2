@@ -267,10 +267,19 @@ func judgeObjectives(m *sampler, s *soak, f *fleet) []verdict {
 
 func judgeState(m *sampler) verdict {
 	engine := string(broker.AnalysisEngine)
-	_, last := m.last()
+	counted := func(series string) float64 {
+		total, previous := 0.0, 0.0
+		for _, sampled := range m.column(engine + "/" + series) {
+			if sampled.value < previous {
+				total += previous
+			}
+			previous = sampled.value
+		}
+		return total + previous
+	}
 	refused := 0.0
 	for _, outcome := range []string{"at_capacity", "tenant_at_capacity", "rule_at_capacity"} {
-		refused += last[engine+"/observations/"+outcome]
+		refused += counted("observations/" + outcome)
 	}
 	peak := func(series string) float64 {
 		highest := 0.0
@@ -280,7 +289,7 @@ func judgeState(m *sampler) verdict {
 		return highest
 	}
 	detail := fmt.Sprintf("at most %.0f keys held, %.0f by one rule, of ceilings %d and %d; %.0f observations came too late for their window",
-		peak("state_keys"), peak("state_rule_keys"), stateKeysPerTenant, stateKeysPerRule, last[engine+"/observations/too_late"])
+		peak("state_keys"), peak("state_rule_keys"), stateKeysPerTenant, stateKeysPerRule, counted("observations/too_late"))
 	name := "the detection state refused no key"
 	if refused > 0 {
 		return verdict{Name: name, Detail: fmt.Sprintf("%.0f observations refused; %s", refused, detail)}
@@ -291,15 +300,19 @@ func judgeState(m *sampler) verdict {
 func judgeStarts(p *platform) verdict {
 	var restarted []string
 	for _, process := range p.processes {
-		if starts, exits := process.Runs(); starts != 1 {
-			restarted = append(restarted, fmt.Sprintf("%s started %d times, exits %q", process.Name, starts, exits))
+		if starts, exits := process.Runs(); starts != 1+p.stopped[process] {
+			restarted = append(restarted, fmt.Sprintf("%s started %d times and stopped %d times by the suite, exits %q", process.Name, starts, p.stopped[process], exits))
 		}
 	}
 	name := "every process started once"
 	if len(restarted) > 0 {
 		return verdict{Name: name, Detail: strings.Join(restarted, "; ")}
 	}
-	return verdict{Name: name, Held: true, Detail: fmt.Sprintf("%d processes", len(p.processes))}
+	detail := fmt.Sprintf("%d processes", len(p.processes))
+	if len(p.stopped) > 0 {
+		detail += fmt.Sprintf(", %d of them started again only after the suite stopped them", len(p.stopped))
+	}
+	return verdict{Name: name, Held: true, Detail: detail}
 }
 
 func judgeQuarantine(t *testing.T, s *soak) verdict {

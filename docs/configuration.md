@@ -405,9 +405,22 @@ that spread, so an analyst can see the order was not established by the data. Se
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_WRITER_BATCH_EVENTS` | `5000` | records per poll, and per store batch |
-| `SEAGULL_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
+
+The broker holds a writer's poll until `SEAGULL_WRITER_FETCH_MIN_BYTES` have
+arrived or `SEAGULL_WRITER_FETCH_MAX_WAIT` has passed, so a writer that keeps up
+inserts about once a second for each broker while traffic is light, and about a
+mebibyte at a time under load, rather than whatever arrived during its last
+insert: ClickHouse makes a part of every insert and keeps each part it merged
+away for eight minutes, so a part for every handful of rows fills its disk. A
+batch is still committed only once the store holds it. Every writer of the store
+holds its poll the same way, under its own `..._FETCH_MIN_BYTES`; it costs up to
+the wait between the backbone and the store, a path no objective is measured on.
+A floor above what one broker's partitions can answer with, a mebibyte each,
+holds every poll for the whole wait.
 
 ### event-writer and store-migrator
 
@@ -435,7 +448,8 @@ as its own user, which `store-migrator` makes once the schema is current; see
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_DETECTION_WRITER_BATCH_DETECTIONS` | `500` | records per poll, and per store batch |
-| `SEAGULL_DETECTION_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_DETECTION_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_DETECTION_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_DETECTION_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_DETECTION_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_DETECTION_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_DETECTION_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -458,7 +472,8 @@ processes choosing the same adapter is not the same as sharing one.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_INVENTORY_PROJECTOR_BATCH_RECORDS` | `64` | records per poll, and per store batch |
-| `SEAGULL_INVENTORY_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_INVENTORY_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_INVENTORY_PROJECTOR_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_INVENTORY_PROJECTOR_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_INVENTORY_PROJECTOR_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_INVENTORY_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_INVENTORY_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -481,7 +496,8 @@ everything the record was about to confirm.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_STATUS_PROJECTOR_BATCH_RECORDS` | `512` | reports per poll, and per store batch |
-| `SEAGULL_STATUS_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_STATUS_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_STATUS_PROJECTOR_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_STATUS_PROJECTOR_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_STATUS_PROJECTOR_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_STATUS_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_STATUS_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -552,7 +568,8 @@ seagull_fleetjudge_refusals_total{outcome="counted|outdated"}
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_AGENT_FINDING_WRITER_BATCH_RECORDS` | `256` | decisions per poll, and per store batch |
-| `SEAGULL_AGENT_FINDING_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_AGENT_FINDING_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_AGENT_FINDING_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_AGENT_FINDING_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_AGENT_FINDING_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_AGENT_FINDING_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_AGENT_FINDING_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -573,7 +590,8 @@ batch is durable; a decision is never skipped to make progress.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_AUDIT_WRITER_BATCH_RECORDS` | `256` | audit records per poll, and per store batch |
-| `SEAGULL_AUDIT_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_AUDIT_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_AUDIT_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_AUDIT_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_AUDIT_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_AUDIT_WRITER_SIGNING_KEY` | required | the Ed25519 private key the checkpoints are sealed with, one PKCS#8 PEM block as `openssl genpkey -algorithm ed25519` writes it; held by this process alone |
@@ -620,7 +638,8 @@ what arrives meanwhile waits in the topic.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_ASSESSMENT_PROJECTOR_BATCH_RECORDS` | `128` | assessments per poll, and per store batch |
-| `SEAGULL_ASSESSMENT_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_ASSESSMENT_PROJECTOR_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_ASSESSMENT_PROJECTOR_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_ASSESSMENT_PROJECTOR_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_ASSESSMENT_PROJECTOR_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_ASSESSMENT_PROJECTOR_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_ASSESSMENT_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -671,7 +690,8 @@ moves only once the batch is published.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_FINDING_WRITER_BATCH_RECORDS` | `1000` | finding records per poll, and per store batch |
-| `SEAGULL_FINDING_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_FINDING_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_FINDING_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_FINDING_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_FINDING_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_FINDING_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_FINDING_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |
@@ -727,7 +747,8 @@ unless a deployment names it.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SEAGULL_ADVISORY_WRITER_BATCH_RECORDS` | `512` | records per poll, and per store batch |
-| `SEAGULL_ADVISORY_WRITER_FETCH_MAX_WAIT` | `1s` | how long the broker holds a fetch that finds nothing new; a poll returns as soon as anything arrives |
+| `SEAGULL_ADVISORY_WRITER_FETCH_MAX_WAIT` | `1s` | how long a poll waits for `SEAGULL_ADVISORY_WRITER_FETCH_MIN_BYTES` before returning short |
+| `SEAGULL_ADVISORY_WRITER_FETCH_MIN_BYTES` | `1048576` | bytes a poll waits for, so the store takes them as one batch; `1` answers as soon as anything arrives |
 | `SEAGULL_ADVISORY_WRITER_RETRY_DELAY` | `1s` | first delay before a batch is retried |
 | `SEAGULL_ADVISORY_WRITER_RETRY_DELAY_MAX` | `30s` | ceiling the delay backs off to |
 | `SEAGULL_ADVISORY_STORE_ADDRESS` | required | the store's native protocol address, `clickhouse:9000` |

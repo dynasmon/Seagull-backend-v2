@@ -45,6 +45,8 @@ type platform struct {
 	processes []*harness.Process
 	consumed  map[string][]broker.Topic
 	admin     *kadm.Client
+	readers   map[string]*harness.Process
+	stopped   map[*harness.Process]int
 }
 
 func launchPlatform(t *testing.T, s *soak) *platform {
@@ -94,7 +96,13 @@ func launchPlatform(t *testing.T, s *soak) *platform {
 		own[component] = s.StoreFor(prefix, string(component))
 	}
 
-	p := &platform{address: "https://" + address, consumed: map[string][]broker.Topic{}, admin: kadm.NewClient(s.Client(t))}
+	p := &platform{
+		address:  "https://" + address,
+		consumed: map[string][]broker.Topic{},
+		admin:    kadm.NewClient(s.Client(t)),
+		readers:  map[string]*harness.Process{},
+		stopped:  map[*harness.Process]int{},
+	}
 	for _, grant := range s.Topics.Grants() {
 		settings, runs := own[grant.Component]
 		if !runs {
@@ -107,6 +115,7 @@ func launchPlatform(t *testing.T, s *soak) *platform {
 		}
 		if len(grant.Consumes) > 0 {
 			p.consumed[grant.Component.Group()] = grant.Consumes
+			p.readers[grant.Component.Group()] = started
 		}
 	}
 	if len(p.processes) != len(own) {

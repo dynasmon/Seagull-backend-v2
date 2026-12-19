@@ -328,7 +328,7 @@ Logs:
 | --- | --- | --- | --- |
 | `agent_roster_read` | info | `agents_topic`, `agents_known`, `agents_refused` | The gateway read the agent log through before opening its listener: the agents it knows, and those it admits nothing from because their record could not be read. |
 | `rate_limit_off` | warn | `setting` | The listener limits no caller's rate, because the setting it names turned it off. |
-| `batch_admitted` | info | `stream`, `batch_id`, `records` | The backbone holds a batch of the stream, and the agent is answered that it can let go of it. |
+| `batch_admitted` | debug | `stream`, `batch_id`, `records` | The backbone holds a batch of the stream, and the agent is answered that it can let go of it. |
 | `batch_rejected` | warn | `stream`, `batch_id`, `code`, `field`, `event_index`, `body_bytes`, `decoded_bytes` | A batch the gateway refused, by the code the agent is answered with: where it broke the contract, by field and event, or for `batch_too_large` what its body and its decoding would hold. |
 | `batch_not_durable` | error | `stream`, `batch_id`, `records`, `error` | The backbone did not take a batch: the agent is answered `503` and keeps its copy. |
 | `agent_admission_refused` | warn | `offset`, `key`, `error` | A record of the agent log could not be read, and the agent it names is admitted nothing until a record about it can be. |

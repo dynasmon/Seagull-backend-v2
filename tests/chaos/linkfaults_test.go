@@ -104,7 +104,7 @@ func TestAWriterCutFromTheBackboneBetweenItsWriteAndItsCommitStoresEveryEventOnc
 		t.Logf("the event writer logged shutdown_completed %s after the cut and exited %s later",
 			stopped.Sub(parted).Round(time.Millisecond), took.Round(time.Millisecond))
 	}
-	if !path.writer.Book.Sequence("readiness_changed", loggedAfter(parted, degraded("backbone")), ready) {
+	if !readinessSaid(path.writer, loggedAfter(parted, degraded("backbone")), ready) {
 		t.Error("the event writer's readiness never said the backbone was away once it was cut, and then that it was back")
 	}
 	if starts, exits := path.writer.Runs(); starts < 2 {
@@ -171,7 +171,7 @@ func TestAWriterCutFromTheBackboneSaysSoAndHoldsNothingOnceItsSessionEnds(t *tes
 	path.fleet.awaitProgress(t, steadyEvents, time.Minute)
 
 	path.account(t)
-	if !path.writer.Book.Sequence("readiness_changed", loggedAfter(parted, degraded("backbone")), ready) {
+	if !readinessSaid(path.writer, loggedAfter(parted, degraded("backbone")), ready) {
 		t.Error("the event writer's readiness never said the backbone was away once it was cut, and then that it was back")
 	}
 	if starts, exits := path.writer.Runs(); starts != 1 {

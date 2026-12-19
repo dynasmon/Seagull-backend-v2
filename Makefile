@@ -56,10 +56,20 @@ SOAK_EVENT_STORE ?= 127.0.0.1:39000
 SOAK_ALERT_STORE ?= 127.0.0.1:35432
 SOAK_DURATION ?= 3h
 SOAK_RESULTS ?= $(CURDIR)/$(SOAK)/results
+SOAK_SETTINGS = \
+	SEAGULL_SOAK_COMPOSE="$(COMPOSE_SOAK)" \
+	SEAGULL_SOAK_BROKERS=$(SOAK_BROKERS) \
+	SEAGULL_SOAK_EVENT_STORE=$(SOAK_EVENT_STORE) \
+	SEAGULL_SOAK_ALERT_STORE=$(SOAK_ALERT_STORE)
+SOAK_REFERENCE_COMMIT ?= 64e8ad08bdae713c77f6d5c1dff627c2fae8d86d
+SOAK_COMPARED_COMMIT ?=
+SOAK_COMPARED_REVISION = $(or $(SOAK_COMPARED_COMMIT),$(REVISION))
+SOAK_REFERENCE_BINARIES = $(CURDIR)/$(SOAK)/reference/$(SOAK_REFERENCE_COMMIT)
+SOAK_COMPARED_BINARIES = $(CURDIR)/$(SOAK)/compared/$(or $(SOAK_COMPARED_COMMIT),bin)
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-chaos test-agent-chaos test-soak test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
+        test-load test-chaos test-agent-chaos test-soak test-soak-compare test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -76,6 +86,7 @@ help:
 	@echo "test-chaos          build every component, fill the broker's disk, kill and hang each of three brokers in turn and fail the broker, the stores, the processes, both deciders and the links between them under load, on a project of its own; CHAOS_RUN and CHAOS_SKIP pick its scenarios, as go test's -run and -skip"
 	@echo "test-agent-chaos    install the agent of CHAOS_AGENT_COMMIT from its package in a privileged systemd container, kill it over and over while the broker hangs and then dies under this commit's gateway and event writer, and count what the platform keeps of every event; CHAOS_AGENT_HOST=runner installs it on this host as root: use a disposable host"
 	@echo "test-soak           build every component and run the data plane under the reference fleet of 1,000 agents for SOAK_DURATION (default 3h, the shortest run that judges growth; a release needs 24h), with its bursts and hourly outages, on a project of its own; judges growth, lag recovery and every event kept once, and writes the result under SOAK_RESULTS"
+	@echo "test-soak-compare   build SOAK_REFERENCE_COMMIT and this tree (or SOAK_COMPARED_COMMIT) and run the reference fleet against each in turn, A B A B on fresh stores: what every process spends on an event, the p99 of an acknowledgement, how fast each reader drains once started again after two minutes stopped, and what each holds once drained; fails when both legs of the compared commit are worse past a declared share"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -185,16 +196,44 @@ test-soak:
 	$(MAKE) build DIST=$(SOAK)/bin
 	$(COMPOSE_SOAK) down --volumes --remove-orphans
 	$(COMPOSE_SOAK) up -d --wait redpanda clickhouse postgres
+	$(SOAK_SETTINGS) \
 	SEAGULL_SOAK_BINARIES=$(CURDIR)/$(SOAK)/bin \
 	SEAGULL_SOAK_LOGS=$(CURDIR)/$(SOAK)/logs \
-	SEAGULL_SOAK_COMPOSE="$(COMPOSE_SOAK)" \
-	SEAGULL_SOAK_BROKERS=$(SOAK_BROKERS) \
-	SEAGULL_SOAK_EVENT_STORE=$(SOAK_EVENT_STORE) \
-	SEAGULL_SOAK_ALERT_STORE=$(SOAK_ALERT_STORE) \
 	SEAGULL_SOAK_DURATION=$(SOAK_DURATION) \
 	SEAGULL_SOAK_RESULTS=$(SOAK_RESULTS) \
 	SEAGULL_SOAK_COMMIT=$(REVISION) \
 	  $(GO) test -tags soak -count=1 -timeout 0 -v ./tests/soak/...
+
+define soak-executables
+mkdir -p $(SOAK)/$(1)
+git worktree remove --force $(SOAK)/$(1)/source 2>/dev/null || true
+git worktree prune
+git worktree add --quiet --detach $(SOAK)/$(1)/source $(2)
+$(MAKE) -C $(SOAK)/$(1)/source build DIST=$(CURDIR)/$(SOAK)/$(1)/$(2) REVISION=$(2)
+git worktree remove --force $(SOAK)/$(1)/source
+endef
+
+test-soak-compare:
+	$(call soak-executables,reference,$(SOAK_REFERENCE_COMMIT))
+	$(if $(SOAK_COMPARED_COMMIT),$(call soak-executables,compared,$(SOAK_COMPARED_COMMIT)))
+	$(if $(SOAK_COMPARED_COMMIT),,$(MAKE) build DIST=$(SOAK_COMPARED_BINARIES))
+	comparison=$(SOAK_RESULTS)/$$(date -u +%Y%m%dT%H%M%SZ)-compare-$$(echo $(SOAK_COMPARED_REVISION) | cut -c1-12); \
+	for leg in A1 B1 A2 B2; do \
+	  case $$leg in A*) binaries=$(SOAK_REFERENCE_BINARIES) commit=$(SOAK_REFERENCE_COMMIT) ;; *) binaries=$(SOAK_COMPARED_BINARIES) commit=$(SOAK_COMPARED_REVISION) ;; esac; \
+	  $(COMPOSE_SOAK) down --volumes --remove-orphans && \
+	  $(COMPOSE_SOAK) up -d --wait redpanda clickhouse postgres && \
+	  $(SOAK_SETTINGS) \
+	  SEAGULL_SOAK_BINARIES=$$binaries \
+	  SEAGULL_SOAK_LOGS=$(CURDIR)/$(SOAK)/logs/$$leg \
+	  SEAGULL_SOAK_RESULTS=$$comparison \
+	  SEAGULL_SOAK_COMMIT=$$commit \
+	  SEAGULL_SOAK_LEG=$$leg \
+	    $(GO) test -tags soak -count=1 -timeout 0 -v -run '^TestALegMeasuresWhatEachProcessSpendsAndHowFastEachReaderDrains$$' ./tests/soak/... || exit 1; \
+	done; \
+	SEAGULL_SOAK_COMPARISON=$$comparison \
+	SEAGULL_SOAK_REFERENCE=$(SOAK_REFERENCE_COMMIT) \
+	SEAGULL_SOAK_COMPARED=$(SOAK_COMPARED_REVISION) \
+	  $(GO) test -tags soak -count=1 -v -run '^(TestAComparisonCallsAMetricWorseOnlyWhenBothComparedLegsArePastItsBound|TestTheComparedCommitIsNoWorseThanItsReferenceOnBothLegs)$$' ./tests/soak/...
 
 test-alerts:
 	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml

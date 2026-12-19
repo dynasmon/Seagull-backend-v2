@@ -302,7 +302,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.From(ctx).Info("batch_admitted",
+	log.From(ctx).Debug("batch_admitted",
 		slog.String("stream", h.stream.name()),
 		slog.String("batch_id", carried.batchID),
 		slog.Int("records", carried.records),

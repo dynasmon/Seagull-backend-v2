@@ -60,6 +60,12 @@ x-hardening: &hardening
   security_opt:
     - no-new-privileges:true
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 configs:
   clickhouse-logging:
     content: |
@@ -96,6 +102,7 @@ services:
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:19092
     restart: unless-stopped
+    logging: *logging
     networks: [backbone]
     volumes:
       - redpanda:/var/lib/redpanda/data
@@ -123,11 +130,13 @@ services:
       <<: *backbone
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
     restart: "no"
+    logging: *logging
     <<: *hardening
 
   clickhouse:
     image: clickhouse/clickhouse-server:26.8.44.3@sha256:4df95084ff95ba95fbe0c512f199b214a738f913fa9e23d2b5e379fffdfa62fc
     restart: unless-stopped
+    logging: *logging
     networks: [backbone]
     environment:
       CLICKHOUSE_DB: ${SEAGULL_EVENT_STORE_DATABASE:-seagull}
@@ -175,6 +184,7 @@ services:
     volumes:
       - ../.local/store-principals:/run/store-principals:ro
     restart: "no"
+    logging: *logging
     <<: *hardening
 
   # The relational store. Alerts are mutable, low volume and owned by a person,
@@ -182,6 +192,7 @@ services:
   postgres:
     image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     restart: unless-stopped
+    logging: *logging
     networks: [backbone]
     environment:
       POSTGRES_DB: ${SEAGULL_ALERT_STORE_DATABASE:-seagull}
@@ -213,6 +224,7 @@ services:
       <<: *alertstore
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
     restart: "no"
+    logging: *logging
     <<: *hardening
 
   # The rules are mounted rather than built in: the image is FROM scratch and
@@ -242,6 +254,7 @@ services:
     volumes:
       - ./rules:/etc/seagull/rules:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   event-writer:
@@ -269,6 +282,7 @@ services:
     volumes:
       - ../.local/store-principals/event-writer:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   detection-writer:
@@ -296,6 +310,7 @@ services:
     volumes:
       - ../.local/store-principals/detection-writer:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Folds what a collector saw into what an asset currently has. Its own process
@@ -326,6 +341,7 @@ services:
     volumes:
       - ../.local/store-principals/inventory-projector:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Decides what is vulnerable on every asset from the stores the inventory
@@ -358,6 +374,7 @@ services:
     volumes:
       - ../.local/store-principals/vulnerability-matcher:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Keeps what the vulnerability matcher decides, under a group and a
@@ -388,6 +405,7 @@ services:
     volumes:
       - ../.local/store-principals/finding-writer:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Keeps the newest thing each agent said of itself, under a group and a
@@ -418,6 +436,7 @@ services:
     volumes:
       - ../.local/store-principals/status-projector:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Decides what agents' reports, and their absence, say about them. It reads
@@ -440,6 +459,7 @@ services:
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Keeps what the platform found about its agents, under a group and a
@@ -470,6 +490,7 @@ services:
     volumes:
       - ../.local/store-principals/agent-finding-writer:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Chains the audit trail and keeps it, as the only consumer of security.audit
@@ -504,6 +525,7 @@ services:
       - ../.local/store-principals/audit-writer:/run/store/password:ro
       - ../.local/audit-signing:/run/audit:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Keeps every assessment agents made of their hosts, under a group and a
@@ -534,6 +556,7 @@ services:
     volumes:
       - ../.local/store-principals/assessment-projector:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Reads vulnerability advisories from their source and publishes them to the
@@ -559,6 +582,7 @@ services:
       SEAGULL_LOG_LEVEL: ${SEAGULL_LOG_LEVEL:-info}
       SEAGULL_OPS_ADDRESS: 0.0.0.0:9100
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Keeps every version of every advisory the importer published. A process of
@@ -589,6 +613,7 @@ services:
     volumes:
       - ../.local/store-principals/advisory-writer:/run/store/password:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Opens a piece of work from what the engine decided. It consumes the same
@@ -617,6 +642,7 @@ services:
     volumes:
       - ./alerting.yml:/etc/seagull/alerting.yml:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   ingest-gateway:
@@ -647,6 +673,7 @@ services:
     volumes:
       - ../.local/pki:/run/pki:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   control-api:
@@ -707,6 +734,7 @@ services:
       - ./policy.yml:/etc/seagull/policy.yml:ro
       - ./rules:/etc/seagull/rules:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # The read plane. It holds the only read connection to the store, consumes no
@@ -750,6 +778,7 @@ services:
       - ../.local/pki:/run/pki:ro
       - ./policy.yml:/etc/seagull/policy.yml:ro
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
   # Scrapes on operations and answers Grafana on observability. Its image runs
@@ -768,6 +797,7 @@ services:
       - ./prometheus:/etc/prometheus:ro
       - prometheus:/prometheus
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
     user: "65534:65534"
 
@@ -797,6 +827,7 @@ services:
       - /var/lib/grafana:mode=1777
       - /tmp:mode=1777
     restart: unless-stopped
+    logging: *logging
     <<: *hardening
 
 volumes:

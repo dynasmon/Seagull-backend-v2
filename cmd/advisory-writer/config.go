@@ -20,6 +20,7 @@ type configuration struct {
 
 	batchRecords  int
 	fetchMaxWait  time.Duration
+	fetchMinBytes int
 	retryDelay    time.Duration
 	maxRetryDelay time.Duration
 
@@ -38,6 +39,7 @@ func load(parser *config.Parser) (configuration, error) {
 
 		batchRecords:  parser.Int("SEAGULL_ADVISORY_WRITER_BATCH_RECORDS", 512, 1, 10_000),
 		fetchMaxWait:  parser.Duration("SEAGULL_ADVISORY_WRITER_FETCH_MAX_WAIT", time.Second, 10*time.Millisecond, time.Minute),
+		fetchMinBytes: parser.Int("SEAGULL_ADVISORY_WRITER_FETCH_MIN_BYTES", 1<<20, 1, broker.FetchCeiling),
 		retryDelay:    parser.Duration("SEAGULL_ADVISORY_WRITER_RETRY_DELAY", time.Second, 100*time.Millisecond, time.Minute),
 		maxRetryDelay: parser.Duration("SEAGULL_ADVISORY_WRITER_RETRY_DELAY_MAX", 30*time.Second, time.Second, 10*time.Minute),
 

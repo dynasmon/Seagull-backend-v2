@@ -9,7 +9,7 @@
 <!-- progress:start -->
 ## Backlog progress
 
-**37% to go** · 63% built · updated on 2026-12-16
+**37% to go** · 63% built · updated on 2026-12-19
 
 <img src="docs/assets/backlog-progress.svg" width="257" alt="Backlog progress: a 20 by 20 grid with 253 green squares for completed work and 147 grey squares for remaining work. Each square represents a quarter of a percentage point.">
 

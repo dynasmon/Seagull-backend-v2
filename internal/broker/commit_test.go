@@ -5,12 +5,15 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	platformmetrics "github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 )
 
 // What franz-go hands back when it gave a commit up because the broker it went
@@ -139,4 +142,25 @@ func TestACommitThatReachesNoBrokerIsGivenUpWithinItsBudget(t *testing.T) {
 	if attempts < 2 {
 		t.Errorf("the commit was attempted %d times within its budget, want it made again", attempts)
 	}
+}
+
+func TestABackboneConsumerWithoutALoggerIsRefused(t *testing.T) {
+	config := ConsumerConfig{
+		Brokers:      []string{"localhost:9092"},
+		Topic:        "security.events.raw",
+		Group:        "event-writer",
+		MaxRecords:   1,
+		FetchMaxWait: 100 * time.Millisecond,
+		Metrics:      NewConsumerMetrics(platformmetrics.New("test")),
+	}
+	if consumer, err := NewConsumer(config); err == nil {
+		consumer.Close()
+		t.Fatal("a backbone consumer was built without a logger, so the lost batches its contract says it logs would reach nothing")
+	}
+	config.Logger = slog.New(slog.DiscardHandler)
+	consumer, err := NewConsumer(config)
+	if err != nil {
+		t.Fatalf("a backbone consumer given a logger was refused: %v", err)
+	}
+	consumer.Close()
 }

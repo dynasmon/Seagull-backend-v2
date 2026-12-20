@@ -86,7 +86,7 @@ help:
 	@echo "test-chaos          build every component, fill the broker's disk, kill and hang each of three brokers in turn and fail the broker, the stores, the processes, both deciders and the links between them under load, on a project of its own; CHAOS_RUN and CHAOS_SKIP pick its scenarios, as go test's -run and -skip"
 	@echo "test-agent-chaos    install the agent of CHAOS_AGENT_COMMIT from its package in a privileged systemd container, kill it over and over while the broker hangs and then dies under this commit's gateway and event writer, and count what the platform keeps of every event; CHAOS_AGENT_HOST=runner installs it on this host as root: use a disposable host"
 	@echo "test-soak           build every component and run the data plane under the reference fleet of 1,000 agents for SOAK_DURATION (default 3h, the shortest run that judges growth; a release needs 24h), with its bursts and hourly outages, on a project of its own; judges growth, lag recovery and every event kept once, and writes the result under SOAK_RESULTS"
-	@echo "test-soak-compare   build SOAK_REFERENCE_COMMIT and this tree (or SOAK_COMPARED_COMMIT) and run the reference fleet against each in turn, A B A B on fresh stores: what every process spends on an event, the p99 of an acknowledgement, how fast each reader drains once started again after two minutes stopped, and what each holds once drained; fails when both legs of the compared commit are worse past a declared share"
+	@echo "test-soak-compare   build SOAK_REFERENCE_COMMIT and this tree (or SOAK_COMPARED_COMMIT) and run the reference fleet against each in turn, A B A B on fresh stores: what every process spends on an event, the p99 of an acknowledgement, how fast each reader drains once started again after six minutes stopped, and what each holds once drained; fails when both legs of the compared commit are worse past a declared share"
 	@echo "test-alerts         check the scrape configuration and evaluate the operational alert rules against recorded series"
 	@echo "record-agent-answers record every answer an agent reads into tests/e2e/testdata/agent"
 	@echo "record-starting-rules record the shipped rule tree into cmd/control-api/testdata/starting"
@@ -233,7 +233,7 @@ test-soak-compare:
 	SEAGULL_SOAK_COMPARISON=$$comparison \
 	SEAGULL_SOAK_REFERENCE=$(SOAK_REFERENCE_COMMIT) \
 	SEAGULL_SOAK_COMPARED=$(SOAK_COMPARED_REVISION) \
-	  $(GO) test -tags soak -count=1 -v -run '^(TestAComparisonCallsAMetricWorseOnlyWhenBothComparedLegsArePastItsBound|TestTheComparedCommitIsNoWorseThanItsReferenceOnBothLegs)$$' ./tests/soak/...
+	  $(GO) test -tags soak -count=1 -v -run '^(TestADrainsRateIsTheSlopeOfWhatItCommittedOverEveryLook|TestAComparisonCallsAMetricWorseOnlyWhenBothComparedLegsArePastItsBound|TestTheComparedCommitIsNoWorseThanItsReferenceOnBothLegs)$$' ./tests/soak/...
 
 test-alerts:
 	$(COMPOSE_TEST) run --rm --no-deps promtool check config prometheus.yml

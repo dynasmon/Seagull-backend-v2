@@ -1,0 +1,132 @@
+name: measure
+
+# Throwaway (BE-042 slice 5, 2026-12-20): runs only on the measurement branch, never merged. Two A/A comparisons of
+# the reference against itself declare the hosted runner's thresholds, the mutant A/B proves the fitted drain catches
+# the event writer's regression, and a five-hour soak shows whether the runner holds the reference fleet.
+
+on:
+  push:
+    branches:
+      - measure/soak-on-the-hosted-runner
+
+permissions:
+  contents: read
+
+env:
+  REFERENCE: 64e8ad08bdae713c77f6d5c1dff627c2fae8d86d
+  MUTANT: ab6b6669f404376a04975680d3403fea5469c505
+
+jobs:
+  comparison:
+    name: ${{ matrix.run.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - id: aa-1
+            name: the reference against itself, first runner
+            compared: reference
+          - id: aa-2
+            name: the reference against itself, second runner
+            compared: reference
+          - id: mutant
+            name: the reference against the event writer that classifies every record twice
+            compared: mutant
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: describe the runner
+        run: |
+          nproc; free -m; df -h; lscpu | grep -E 'Model name|^CPU\(s\)|Thread|MHz' || true
+          docker info --format '{{.DockerRootDir}} {{.Driver}} {{.NCPU}} {{.MemTotal}}'
+          cat /proc/sys/fs/aio-max-nr
+      - name: pull the broker and store images
+        run: |
+          attempt=1
+          until docker compose -f deploy/compose.yaml -f deploy/compose.soak.yaml pull --quiet redpanda clickhouse postgres; do
+            [ "$attempt" -lt 5 ] || exit 1
+            sleep "$((attempt * 15))"
+            attempt="$((attempt + 1))"
+          done
+      - name: watch the disk and the load
+        run: |
+          mkdir -p .local/soak/results
+          nohup sh -c 'while :; do echo "$(date -u +%T) $(df -m / | awk "NR==2{print \$4}") $(cut -d" " -f1-3 /proc/loadavg)"; sleep 60; done' > .local/soak/results/watch.txt 2>&1 &
+      - name: compare
+        env:
+          COMPARED: ${{ matrix.run.compared == 'mutant' && env.MUTANT || env.REFERENCE }}
+        run: make test-soak-compare SOAK_COMPARED_COMMIT="$COMPARED"
+      - name: what the disk held at the end
+        if: always()
+        run: df -h; docker system df; du -sh .local/soak/* 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: comparison-${{ matrix.run.id }}
+          path: .local/soak/results
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: comparison-${{ matrix.run.id }}-process-logs
+          path: .local/soak/logs
+          if-no-files-found: ignore
+          retention-days: 30
+
+  soak:
+    name: the reference fleet for five hours
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: describe the runner
+        run: |
+          nproc; free -m; df -h; lscpu | grep -E 'Model name|^CPU\(s\)|Thread|MHz' || true
+          docker info --format '{{.DockerRootDir}} {{.Driver}} {{.NCPU}} {{.MemTotal}}'
+          cat /proc/sys/fs/aio-max-nr
+      - name: pull the broker and store images
+        run: |
+          attempt=1
+          until docker compose -f deploy/compose.yaml -f deploy/compose.soak.yaml pull --quiet redpanda clickhouse postgres; do
+            [ "$attempt" -lt 5 ] || exit 1
+            sleep "$((attempt * 15))"
+            attempt="$((attempt + 1))"
+          done
+      - name: watch the disk and the load
+        run: |
+          mkdir -p .local/soak/results
+          nohup sh -c 'while :; do echo "$(date -u +%T) $(df -m / | awk "NR==2{print \$4}") $(cut -d" " -f1-3 /proc/loadavg) $(du -sm .local/soak/logs 2>/dev/null | cut -f1)"; sleep 60; done' > .local/soak/results/watch.txt 2>&1 &
+      - name: soak
+        run: make test-soak SOAK_DURATION=5h
+      - name: what the disk held at the end
+        if: always()
+        run: df -h; docker system df; du -sh .local/soak/* 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: soak-result
+          path: .local/soak/results
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: soak-process-logs
+          path: .local/soak/logs
+          if-no-files-found: ignore
+          retention-days: 30

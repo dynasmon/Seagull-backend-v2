@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,6 +216,7 @@ func TestConsumerLagIncludesRecordsWaitingForDurableProcessing(t *testing.T) {
 		MaxRecords:   2,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(registry),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build consumer: %v", err)
@@ -280,6 +282,7 @@ func TestConsumerLagInSecondsGrowsWhileABatchIsNotYetDurable(t *testing.T) {
 		MaxRecords:   1,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(registry),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build consumer: %v", err)
@@ -331,6 +334,7 @@ func TestACommittedRecordIsTimedFromItsPublication(t *testing.T) {
 		MaxRecords:   2,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(registry),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build consumer: %v", err)

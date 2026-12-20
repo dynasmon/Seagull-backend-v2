@@ -30,8 +30,8 @@ import (
 const (
 	legWarmup    = 5 * time.Minute
 	legMeasure   = 10 * time.Minute
-	legHeld      = 2 * time.Minute
-	legLength    = 20 * time.Minute
+	legHeld      = 6 * time.Minute
+	legLength    = 24 * time.Minute
 	stopWithin   = 45 * time.Second
 	drainLook    = 100 * time.Millisecond
 	drainWithin  = 10 * time.Minute
@@ -84,6 +84,7 @@ type drain struct {
 	Resumed float64 `json:"first_commit_after_seconds"`
 	Records float64 `json:"drained_records"`
 	Seconds float64 `json:"drained_seconds"`
+	Looks   int     `json:"drained_looks"`
 	Rate    float64 `json:"drained_records_per_second"`
 	Judged  bool    `json:"judged"`
 	Detail  string  `json:"detail,omitempty"`
@@ -97,6 +98,8 @@ type spending struct {
 }
 
 type position struct{ committed, lag float64 }
+
+type look struct{ seconds, committed float64 }
 
 func TestALegMeasuresWhatEachProcessSpendsAndHowFastEachReaderDrains(t *testing.T) {
 	s := needLeg(t)
@@ -230,9 +233,10 @@ func (p *platform) settledRecords(t *testing.T, before map[string]int64, over ti
 }
 
 // Each group is looked at every drainLook from its reader's start until its lag
-// is under the records its topics take in the settled bound. Its rate is what
-// it committed from its first commit to that look, over the time between the
-// two, so the start of the process and of its group is not counted in it.
+// is under the records its topics take in the settled bound. Its rate is the
+// least-squares slope of what it committed over every look from its first
+// commit to that one, so the start of the process and of its group is not
+// counted in it, and neither is where a look falls between two commits.
 func (p *platform) drainAfterStopping(t *testing.T, down time.Duration, settled map[string]float64) map[string]drain {
 	t.Helper()
 	groups := slices.Sorted(maps.Keys(p.consumed))
@@ -269,6 +273,7 @@ func (p *platform) drainAfterStopping(t *testing.T, down time.Duration, settled 
 	drains := map[string]drain{}
 	resumed := map[string]time.Time{}
 	from := map[string]position{}
+	drawn := map[string][]look{}
 	for _, group := range groups {
 		drains[group] = drain{Backlog: start[group].lag, Settled: settled[group], Resumed: -1}
 	}
@@ -298,6 +303,9 @@ func (p *platform) drainAfterStopping(t *testing.T, down time.Duration, settled 
 			if resumed[group].IsZero() && at.committed > start[group].committed {
 				resumed[group], from[group] = looked, at
 			}
+			if !resumed[group].IsZero() {
+				drawn[group] = append(drawn[group], look{looked.Sub(resumed[group]).Seconds(), at.committed})
+			}
 			if at.lag > settled[group] {
 				return false
 			}
@@ -306,9 +314,8 @@ func (p *platform) drainAfterStopping(t *testing.T, down time.Duration, settled 
 				found.Resumed = resumed[group].Sub(released).Seconds()
 				found.Records = at.committed - from[group].committed
 				found.Seconds = looked.Sub(resumed[group]).Seconds()
-				if found.Seconds > 0 {
-					found.Rate = found.Records / found.Seconds
-				}
+				found.Looks = len(drawn[group])
+				found.Rate = slope(drawn[group])
 			}
 			found.Judged = found.Backlog >= drainedLeast && found.Rate > 0
 			switch {
@@ -365,4 +372,41 @@ func (p *platform) holdings(t *testing.T) map[string]map[string]float64 {
 		}
 	}
 	return found
+}
+
+func TestADrainsRateIsTheSlopeOfWhatItCommittedOverEveryLook(t *testing.T) {
+	cases := []struct {
+		name  string
+		looks []look
+		rate  float64
+	}{
+		{"a steady drain", []look{{0, 0}, {1, 100}, {2, 200}, {3, 300}}, 100},
+		{"a last look that caught no commit", []look{{0, 0}, {1, 100}, {2, 200}, {3, 300}, {4, 300}}, 80},
+		{"a first commit far ahead of the next", []look{{0, 0}, {1, 300}, {2, 400}, {3, 500}}, 160},
+		{"a single look", []look{{0, 0}}, 0},
+		{"two looks at one instant", []look{{2, 100}, {2, 300}}, 0},
+	}
+	for _, c := range cases {
+		if got := slope(c.looks); math.Abs(got-c.rate) > 1e-9 {
+			t.Errorf("%s %v: a rate of %v, want %v", c.name, c.looks, got, c.rate)
+		}
+	}
+}
+
+func slope(looks []look) float64 {
+	var seconds, committed float64
+	for _, taken := range looks {
+		seconds += taken.seconds
+		committed += taken.committed
+	}
+	seconds, committed = seconds/float64(len(looks)), committed/float64(len(looks))
+	var together, apart float64
+	for _, taken := range looks {
+		together += (taken.seconds - seconds) * (taken.committed - committed)
+		apart += (taken.seconds - seconds) * (taken.seconds - seconds)
+	}
+	if apart == 0 {
+		return 0
+	}
+	return together / apart
 }

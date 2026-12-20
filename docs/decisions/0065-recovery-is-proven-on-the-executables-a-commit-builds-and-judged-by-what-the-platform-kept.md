@@ -1,5 +1,10 @@
 # 65. Recovery is proven on the executables a commit builds and judged by what the platform kept: they are failed from outside, a reader is killed only once what it did lies past its commit, every record is counted by its identity, a scenario stands only once a broken build fails it, and the suite runs every day, never as a check a merge waits for
 
+> Amended by [ADR 66](0066-a-commit-refused-to-a-member-its-group-no-longer-knows-is-a-batch-lost-and-the-reader-goes-on.md):
+> a commit the group refuses because it no longer knows the reader's session is a
+> batch lost, counted and said once, and the reader goes on; the suite proves it
+> with an event writer frozen past its session between its write and its commit.
+
 ## Context
 
 BE-041 asked for durability and recovery to be proven under real failures, with

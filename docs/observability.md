@@ -199,7 +199,9 @@ session with a batch in hand, is a batch lost: it is counted and said once, and
 the reader goes on with what the group gives it once its client has rejoined.
 Only a member the group says holds a partition moves its position, so a batch
 lost with partitions that went to another reader is read again from there. Any
-other refused commit ends the process.
+other refused commit ends the process. A reader that loses three
+batches in a quarter of an hour serves only between its pauses, and
+`SeagullBackboneBatchesLost` fires.
 A commit that reaches no broker, refused at the dial or closed before anything
 answers, is made again for up to 30 s, the time the client gives a commit, so a
 reader whose group's coordinating broker dies or is starting again keeps its

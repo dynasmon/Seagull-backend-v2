@@ -27,6 +27,21 @@ groups:
             hands its partitions back, and what it had not committed is read
             again. Its log lines before each start say why it stopped.
 
+      - alert: SeagullBackboneBatchesLost
+        expr: sum by (job, instance) (increase(seagull_backbone_batches_lost_total[15m])) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }} lost {{ $value | printf "%.0f" }} batches with its group session in the last quarter of an hour'
+          description: >-
+            The reader keeps pausing longer than its group session with a batch
+            in hand, so its group gives its partitions to another member and
+            refuses the commit of what it had made durable. It goes on once its
+            client has rejoined, so it serves only between its pauses, and
+            whoever holds the partitions next does again the work it lost. What
+            stops it for that long, a store call that hangs or a host that
+            starves it, is what to look for; its batch_lost lines say when.
+
   - name: seagull-backbone-access
     rules:
       - alert: SeagullBackboneAccessDenied

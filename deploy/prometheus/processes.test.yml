@@ -91,3 +91,49 @@ tests:
                 holds no partition of it, which SeagullBackboneTopicUnread reports
                 without saying why. A single refusal, as when a grant is applied
                 again, does not page.
+
+  - name: a reader that loses three batches with its group session in a quarter of an hour warns until they leave the window, and one that loses one does not
+    interval: 1m
+    input_series:
+      - series: 'seagull_backbone_batches_lost_total{job="event-writer",instance="event-writer:9100",reason="unknown_member_id"}'
+        values: '0x2 1x3 2x3 3x30'
+      - series: 'seagull_backbone_batches_lost_total{job="event-writer",instance="event-writer:9100",reason="illegal_generation"}'
+        values: '0x41'
+      - series: 'seagull_backbone_batches_lost_total{job="alert-writer",instance="alert-writer:9100",reason="unknown_member_id"}'
+        values: '0x5 1x36'
+      - series: 'seagull_backbone_batches_lost_total{job="alert-writer",instance="alert-writer:9100",reason="illegal_generation"}'
+        values: '0x41'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SeagullBackboneBatchesLost
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SeagullBackboneBatchesLost
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              instance: event-writer:9100
+            exp_annotations:
+              summary: 'event-writer lost 3 batches with its group session in the last quarter of an hour'
+              description: &lost >-
+                The reader keeps pausing longer than its group session with a batch
+                in hand, so its group gives its partitions to another member and
+                refuses the commit of what it had made durable. It goes on once its
+                client has rejoined, so it serves only between its pauses, and
+                whoever holds the partitions next does again the work it lost. What
+                stops it for that long, a store call that hangs or a host that
+                starves it, is what to look for; its batch_lost lines say when.
+      - eval_time: 16m
+        alertname: SeagullBackboneBatchesLost
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: event-writer
+              instance: event-writer:9100
+            exp_annotations:
+              summary: 'event-writer lost 3 batches with its group session in the last quarter of an hour'
+              description: *lost
+      - eval_time: 17m
+        alertname: SeagullBackboneBatchesLost
+        exp_alerts: []

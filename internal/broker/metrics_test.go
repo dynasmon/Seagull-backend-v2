@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -249,6 +250,7 @@ func TestAReaderExportsWhatItFetchesAndHowLongItTookAtZeroForEveryTopicItReads(t
 		MaxRecords:   1,
 		FetchMaxWait: time.Second,
 		Metrics:      NewConsumerMetrics(registry),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)
@@ -275,6 +277,7 @@ func TestAReaderSaysItHoldsNoPartitionOfATopicBeforeTheGroupHandsItOne(t *testin
 		MaxRecords:   1,
 		FetchMaxWait: time.Second,
 		Metrics:      NewConsumerMetrics(registry),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)

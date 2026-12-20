@@ -250,6 +250,7 @@ func TestAFindingPublishedTwiceIsKeptOnceAndOneTheContractRefusesIsQuarantined(t
 		MaxRecords:   1_000,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)

@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -78,6 +79,7 @@ func readerOf(t *testing.T, addresses []string, group string, ownership broker.O
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
 		Ownership:    ownership,
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)

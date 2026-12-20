@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ func floored(floor int) ConsumerConfig {
 		FetchMaxWait:  time.Second,
 		FetchMinBytes: floor,
 		Metrics:       NewConsumerMetrics(metrics.New("test")),
+		Logger:        slog.New(slog.DiscardHandler),
 	}
 }
 

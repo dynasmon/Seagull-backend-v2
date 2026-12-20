@@ -2,6 +2,7 @@ package broker
 
 import (
 	"errors"
+	"log/slog"
 	"maps"
 	"testing"
 	"time"
@@ -95,6 +96,7 @@ func TestAConsumerRefusesTopicsItCannotReadAsOne(t *testing.T) {
 			MaxRecords:   1,
 			FetchMaxWait: 100 * time.Millisecond,
 			Metrics:      NewConsumerMetrics(metrics.New("test")),
+			Logger:       slog.New(slog.DiscardHandler),
 		}
 	}
 	built, err := NewConsumer(complete())

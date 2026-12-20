@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -94,6 +95,7 @@ func (d decidedPartition) read(t *testing.T, registry *metrics.Registry, batch i
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(registry),
 		Recovery:     func(int32) (time.Duration, error) { return readBackRecovery, nil },
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the reader: %v", err)

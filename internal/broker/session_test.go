@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"testing"
@@ -92,6 +93,7 @@ func TestAReaderThatClosesAsksToLeaveItsGroupWithinABudget(t *testing.T) {
 		MaxRecords:   1,
 		FetchMaxWait: time.Second,
 		Metrics:      NewConsumerMetrics(metrics.New("test")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

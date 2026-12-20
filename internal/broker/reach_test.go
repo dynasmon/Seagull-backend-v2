@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"testing"
@@ -50,7 +51,7 @@ func TestEveryBackboneClientIsReadyWhileTheBrokerItWouldAskFirstHangs(t *testing
 		"positions":      func() (pinged, error) { return NewPositions(brokers, "reach-test", Security{}) },
 		"provisioner":    func() (pinged, error) { return NewProvisioner(brokers, "reach-test", Security{}) },
 		"consumer": func() (pinged, error) {
-			return NewConsumer(ConsumerConfig{Brokers: brokers, Topic: stream, Group: "reach-test", MaxRecords: 10, FetchMaxWait: time.Second, Metrics: read})
+			return NewConsumer(ConsumerConfig{Brokers: brokers, Topic: stream, Group: "reach-test", MaxRecords: 10, FetchMaxWait: time.Second, Metrics: read, Logger: slog.New(slog.DiscardHandler)})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

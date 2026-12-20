@@ -78,6 +78,7 @@ func writer(ctx context.Context) error {
 		FetchMaxWait: settings.fetchMaxWait,
 		Metrics:      broker.NewConsumerMetrics(platform.Metrics()),
 		Security:     settings.security,
+		Logger:       platform.Logger(),
 	})
 	if err != nil {
 		return err

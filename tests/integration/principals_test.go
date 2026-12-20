@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"reflect"
 	"slices"
@@ -418,6 +419,7 @@ func TestARefusedReadIsCountedWhileTheConsumerKeepsAsking(t *testing.T) {
 		FetchMaxWait: 100 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(registry),
 		Security:     backbone.as(broker.AlertWriter, passwords[broker.AlertWriter]).Observed(denials),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build a consumer of a topic the alert writer is not granted: %v", err)

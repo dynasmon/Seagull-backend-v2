@@ -1,12 +1,15 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +144,106 @@ func TestACommitThatReachesNoBrokerIsGivenUpWithinItsBudget(t *testing.T) {
 	}
 	if attempts < 2 {
 		t.Errorf("the commit was attempted %d times within its budget, want it made again", attempts)
+	}
+}
+
+func settling(t *testing.T, commit func(context.Context) error) (*Consumer, *platformmetrics.Registry, *bytes.Buffer) {
+	t.Helper()
+	registry := platformmetrics.New("test")
+	written := &bytes.Buffer{}
+	return &Consumer{
+		topics:        []string{"security.events.raw"},
+		metrics:       NewConsumerMetrics(registry),
+		logger:        slog.New(slog.NewJSONHandler(written, nil)),
+		commitOffsets: commit,
+	}, registry, written
+}
+
+func TestACommitRefusedForASessionTheGroupNoLongerKnowsIsALostBatchAndTheReaderGoesOn(t *testing.T) {
+	for _, c := range []struct {
+		refusal error
+		reason  string
+	}{
+		{kerr.UnknownMemberID, "unknown_member_id"},
+		{kerr.IllegalGeneration, "illegal_generation"},
+	} {
+		attempts := 0
+		consumer, registry, written := settling(t, func(context.Context) error {
+			attempts++
+			return c.refusal
+		})
+
+		committed, err := consumer.settle(context.Background())
+		if err != nil || committed {
+			t.Fatalf("a commit refused with %v ended as committed %v, %v; want the batch lost and the reader going on", c.refusal, committed, err)
+		}
+		if attempts != 1 {
+			t.Errorf("a commit refused with %v was made %d times, want once", c.refusal, attempts)
+		}
+		if got := metricValue(t, registry, `seagull_backbone_batches_lost_total{reason="`+c.reason+`"}`); got != 1 {
+			t.Errorf("seagull_backbone_batches_lost_total{reason=%q} is %v after one refusal, want 1", c.reason, got)
+		}
+		if got := metricValue(t, registry, "seagull_backbone_commit_errors_total"); got != 0 {
+			t.Errorf("a lost batch counted %v commit errors, want none", got)
+		}
+		lines := strings.Split(strings.TrimSpace(written.String()), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("a lost batch wrote %d lines, want one: %q", len(lines), written.String())
+		}
+		var line map[string]any
+		if err := json.Unmarshal([]byte(lines[0]), &line); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{"level": "WARN", "msg": "batch_lost", "topic": "security.events.raw", "reason": c.reason}
+		for field, value := range want {
+			if line[field] != value {
+				t.Errorf("the lost batch's line says %s=%v, want %v: %v", field, line[field], value, line)
+			}
+		}
+	}
+}
+
+func TestAnyOtherRefusedCommitEndsTheReader(t *testing.T) {
+	for _, refusal := range []error{kerr.GroupAuthorizationFailed, kerr.RebalanceInProgress, kerr.FencedInstanceID, kerr.UnknownTopicOrPartition} {
+		consumer, registry, _ := settling(t, func(context.Context) error { return refusal })
+
+		committed, err := consumer.settle(context.Background())
+		if !errors.Is(err, refusal) || committed {
+			t.Errorf("a commit refused with %v ended as committed %v, %v; want the refusal", refusal, committed, err)
+		}
+		if got := metricValue(t, registry, "seagull_backbone_commit_errors_total"); got != 1 {
+			t.Errorf("a commit refused with %v counted %v commit errors, want 1", refusal, got)
+		}
+		for _, reason := range []string{"unknown_member_id", "illegal_generation"} {
+			if got := metricValue(t, registry, `seagull_backbone_batches_lost_total{reason="`+reason+`"}`); got != 0 {
+				t.Errorf("a commit refused with %v counted %v batches lost as %s, want none", refusal, got, reason)
+			}
+		}
+	}
+}
+
+func TestACommitThatReachedNoBrokerIsMadeAgainRatherThanCountedLost(t *testing.T) {
+	gone := unreachedBroker(t)
+	attempts := 0
+	consumer, registry, _ := settling(t, func(context.Context) error {
+		attempts++
+		if attempts == 1 {
+			return gone
+		}
+		return nil
+	})
+
+	committed, err := consumer.settle(context.Background())
+	if err != nil || !committed {
+		t.Fatalf("a commit that reached no broker once ended as committed %v, %v; want it made again", committed, err)
+	}
+	if attempts != 2 {
+		t.Errorf("the commit was attempted %d times, want 2", attempts)
+	}
+	for _, reason := range []string{"unknown_member_id", "illegal_generation"} {
+		if got := metricValue(t, registry, `seagull_backbone_batches_lost_total{reason="`+reason+`"}`); got != 0 {
+			t.Errorf("a commit made again counted %v batches lost as %s, want none", got, reason)
+		}
 	}
 }
 

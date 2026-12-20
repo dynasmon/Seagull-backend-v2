@@ -124,6 +124,7 @@ func TestAScanOfAVulnerablePackageBecomesAFindingAndAnUpgradeFixesIt(t *testing.
 		consumer, err := broker.NewConsumer(broker.ConsumerConfig{
 			Brokers: addresses, Topics: topics, Group: group, ClientID: "integration-test",
 			MaxRecords: 64, FetchMaxWait: 200 * time.Millisecond, Metrics: broker.NewConsumerMetrics(metrics.New("integration")),
+			Logger: slog.New(slog.DiscardHandler),
 		})
 		if err != nil {
 			t.Fatalf("build the consumer of %s: %v", group, err)

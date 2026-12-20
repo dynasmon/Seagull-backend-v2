@@ -33,16 +33,16 @@ var thresholds = []struct {
 	least  float64
 	read   func(legResult) map[string]float64
 }{
-	{"cpu_seconds_per_event", higherIsWorse, 0.17, 2e-6, func(l legResult) map[string]float64 {
+	{"cpu_seconds_per_event", higherIsWorse, 0.10, 1e-6, func(l legResult) map[string]float64 {
 		return byProcess(l.Costs, func(c cost) float64 { return c.CPU })
 	}},
 	{"allocated_bytes_per_event", higherIsWorse, 0.10, 512, func(l legResult) map[string]float64 {
 		return byProcess(l.Costs, func(c cost) float64 { return c.Allocated })
 	}},
-	{"acknowledged_p99_seconds", higherIsWorse, 0.20, 0.002, func(l legResult) map[string]float64 {
+	{"acknowledged_p99_seconds", higherIsWorse, 0.10, 0.002, func(l legResult) map[string]float64 {
 		return map[string]float64{"fleet": l.Measured.P99}
 	}},
-	{"drained_records_per_second", lowerIsWorse, 0.29, 0, func(l legResult) map[string]float64 {
+	{"drained_records_per_second", lowerIsWorse, 0.21, 0, func(l legResult) map[string]float64 {
 		rates := map[string]float64{}
 		for group, found := range l.Drains {
 			if found.Judged {

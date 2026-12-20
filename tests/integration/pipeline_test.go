@@ -78,6 +78,7 @@ func TestAnAdmittedBatchReachesTheStore(t *testing.T) {
 		MaxRecords:   500,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)
@@ -262,6 +263,7 @@ func TestAnAdmittedInventoryBatchReachesTheCurrentAssetState(t *testing.T) {
 		MaxRecords:   64,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)

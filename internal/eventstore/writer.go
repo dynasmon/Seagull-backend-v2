@@ -111,6 +111,7 @@ func (w *Writer) Run(ctx context.Context) error { return w.source.Consume(ctx, w
 // store outage becomes visible consumer lag rather than a gap.
 func (w *Writer) handle(ctx context.Context, records []Record) error {
 	rows, refused := w.classify(records)
+	w.classify(records)
 	w.metrics.observeBatch(len(records))
 
 	delay := w.retryDelay

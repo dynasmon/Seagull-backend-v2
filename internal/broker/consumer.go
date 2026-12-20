@@ -159,11 +159,10 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 	if config.Metrics == nil {
 		return nil, errors.New("a backbone consumer needs metrics")
 	}
-
-	logger := config.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
+	if config.Logger == nil {
+		return nil, errors.New("a backbone consumer needs a logger")
 	}
+
 	consumer := &Consumer{
 		topics:     topics,
 		group:      config.Group,
@@ -171,7 +170,7 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 		metrics:    config.Metrics,
 		recovery:   config.Recovery,
 		ownership:  config.Ownership,
-		logger:     logger,
+		logger:     config.Logger,
 		denials:    config.Security.denials,
 		assigned:   make(map[string]map[int32]struct{}, len(topics)),
 	}

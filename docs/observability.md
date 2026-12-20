@@ -236,6 +236,7 @@ cannot read.
 | `seagull_backbone_record_delay_seconds` | histogram | `topic` | Time from a record's publication to this reader committing what it did with it, by topic; records read back to rebuild state are not timed. |
 | `seagull_backbone_fetch_errors_total` | counter | `topic`, `partition` | Failed fetches, by topic and partition. |
 | `seagull_backbone_commit_errors_total` | counter | — | Refused attempts to advance the group position. |
+| `seagull_backbone_batches_lost_total` | counter | `reason` | Batches this reader made durable whose commit its group refused, because the group no longer knew its session (`unknown_member_id`) or had moved past its generation (`illegal_generation`); only a member the group says holds their partitions moves its position past them. Both series are exported at zero from the reader's start. |
 | `seagull_backbone_consumer_lag_records` | gauge | `topic`, `partition` | Records between the committed processing position and the end of the partition. |
 | `seagull_backbone_consumer_lag_seconds` | gauge | `topic`, `partition` | Age of the oldest record this reader fetched and has not committed, by topic and partition; zero once it reached the end of the partition. |
 | `seagull_backbone_consumer_lag_refresh_errors_total` | counter | `topic` | Failed attempts to refresh partition end offsets. |

@@ -11,6 +11,11 @@ import (
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
 )
 
+const (
+	lostUnknownMember = "unknown_member_id"
+	lostGeneration    = "illegal_generation"
+)
+
 func label(partition int32) string { return strconv.FormatInt(int64(partition), 10) }
 
 type ConsumerMetrics struct {
@@ -19,6 +24,7 @@ type ConsumerMetrics struct {
 	delays       *prometheus.HistogramVec
 	fetches      *prometheus.CounterVec
 	commits      prometheus.Counter
+	lost         *prometheus.CounterVec
 	lagRefreshes *prometheus.CounterVec
 	lag          *prometheus.GaugeVec
 	age          *prometheus.GaugeVec
@@ -76,6 +82,12 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 			Name:      "commit_errors_total",
 			Help:      "Refused attempts to advance the group position.",
 		}),
+		lost: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metrics.Namespace,
+			Subsystem: "backbone",
+			Name:      "batches_lost_total",
+			Help:      "Batches this reader made durable whose commit its group refused, because the group no longer knew its session or had moved past its generation; only a member the group says holds their partitions moves its position past them.",
+		}, []string{"reason"}),
 		lagRefreshes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metrics.Namespace,
 			Subsystem: "backbone",
@@ -132,6 +144,7 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 		instruments.delays,
 		instruments.fetches,
 		instruments.commits,
+		instruments.lost,
 		instruments.lagRefreshes,
 		instruments.lag,
 		instruments.age,
@@ -141,6 +154,9 @@ func NewConsumerMetrics(registry *metrics.Registry) *ConsumerMetrics {
 		instruments.movements,
 		instruments.held,
 	)
+	for _, reason := range []string{lostUnknownMember, lostGeneration} {
+		instruments.lost.WithLabelValues(reason)
+	}
 	return instruments
 }
 
@@ -279,6 +295,8 @@ func (m *ConsumerMetrics) fetchFailed(topic string, partition int32) {
 }
 
 func (m *ConsumerMetrics) commitFailed() { m.commits.Inc() }
+
+func (m *ConsumerMetrics) lostBatch(reason string) { m.lost.WithLabelValues(reason).Inc() }
 
 func (m *ConsumerMetrics) rebuilt(topic string, records int64) {
 	m.rebuilds.WithLabelValues(topic).Inc()

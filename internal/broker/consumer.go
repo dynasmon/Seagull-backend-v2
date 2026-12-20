@@ -114,6 +114,7 @@ type Consumer struct {
 	recovery        Recovery
 	ownership       Ownership
 	lastRecordTimes func(ctx context.Context, positions map[int32]int64) (map[int32]time.Time, error)
+	commitOffsets   func(ctx context.Context) error
 	leave           func(ctx context.Context) error
 	logger          *slog.Logger
 	denials         *Denials
@@ -207,6 +208,7 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 	}
 
 	consumer.client = client
+	consumer.commitOffsets = consumer.commitAhead
 	consumer.leave = client.LeaveGroupContext
 	consumer.endOffsets = offsetLister{Client: kadm.NewClient(client), client: client}
 	for _, topic := range topics {
@@ -215,7 +217,11 @@ func NewConsumer(config ConsumerConfig) (*Consumer, error) {
 	return consumer, nil
 }
 
-// Commit only after delivery so crashes replay the batch.
+// Commit only after delivery so crashes replay the batch. A commit the group
+// refuses because it no longer knows this member's session, or has moved past
+// its generation, is a batch lost rather than a failure: the client rejoins on
+// its own and never commits the batch for a partition it stopped holding, so
+// whoever reads that partition next reads the batch again.
 func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
@@ -263,12 +269,14 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 				c.client.AllowRebalance()
 				return err
 			}
-			if err := c.commit(ctx); err != nil {
-				c.metrics.commitFailed()
+			committed, err := c.settle(ctx)
+			if err != nil {
 				c.client.AllowRebalance()
-				return fmt.Errorf("commit the group position on %s: %w", strings.Join(c.topics, ", "), err)
+				return err
 			}
-			c.metrics.committed(fetches, time.Now())
+			if committed {
+				c.metrics.committed(fetches, time.Now())
+			}
 		}
 		c.client.AllowRebalance()
 	}
@@ -283,13 +291,40 @@ func (c *Consumer) Consume(ctx context.Context, deliver Deliver) error {
 // still starting does, so a commit that reached no broker is made again within
 // the budget franz-go gives it.
 func (c *Consumer) commit(ctx context.Context) error {
-	err := commitAgain(ctx, c.commitAhead, unreachedCommitBudget, unreachedCommitPause)
+	err := commitAgain(ctx, c.commitOffsets, unreachedCommitBudget, unreachedCommitPause)
 	if err == nil || ctx.Err() == nil {
 		return err
 	}
 	stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitOnStopBudget)
 	defer cancel()
-	return commitAgain(stopping, c.commitAhead, commitOnStopBudget, unreachedCommitPause)
+	return commitAgain(stopping, c.commitOffsets, commitOnStopBudget, unreachedCommitPause)
+}
+
+func (c *Consumer) settle(ctx context.Context) (bool, error) {
+	err := c.commit(ctx)
+	if err == nil {
+		return true, nil
+	}
+	if reason, lost := membershipLost(err); lost {
+		c.metrics.lostBatch(reason)
+		c.logger.Warn("batch_lost",
+			slog.String("topic", strings.Join(c.topics, ", ")),
+			slog.String("reason", reason),
+		)
+		return false, nil
+	}
+	c.metrics.commitFailed()
+	return false, fmt.Errorf("commit the group position on %s: %w", strings.Join(c.topics, ", "), err)
+}
+
+func membershipLost(err error) (string, bool) {
+	switch {
+	case errors.Is(err, kerr.UnknownMemberID):
+		return lostUnknownMember, true
+	case errors.Is(err, kerr.IllegalGeneration):
+		return lostGeneration, true
+	}
+	return "", false
 }
 
 func commitAgain(ctx context.Context, commit func(context.Context) error, within, pause time.Duration) error {

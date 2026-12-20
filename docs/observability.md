@@ -193,6 +193,15 @@ Every process that reads a topic in a consumer group and commits its position
 only once what it did with a batch is durable. A reader that cannot make a batch
 durable retries it and does not commit, so its lag in records grows; a refused
 commit means the batch is delivered again, which every reader is built to take.
+A commit the group refuses because it no longer knows the reader's session, or
+has moved past its generation, as after the reader paused longer than its 45 s
+session with a batch in hand, is a batch lost: it is counted and said once, and
+the reader goes on with what the group gives it once its client has rejoined.
+Only a member the group says holds a partition moves its position, so a batch
+lost with partitions that went to another reader is read again from there. Any
+other refused commit ends the process. A reader that loses three
+batches in a quarter of an hour serves only between its pauses, and
+`SeagullBackboneBatchesLost` fires.
 A commit that reaches no broker, refused at the dial or closed before anything
 answers, is made again for up to 30 s, the time the client gives a commit, so a
 reader whose group's coordinating broker dies or is starting again keeps its
@@ -236,6 +245,7 @@ cannot read.
 | `seagull_backbone_record_delay_seconds` | histogram | `topic` | Time from a record's publication to this reader committing what it did with it, by topic; records read back to rebuild state are not timed. |
 | `seagull_backbone_fetch_errors_total` | counter | `topic`, `partition` | Failed fetches, by topic and partition. |
 | `seagull_backbone_commit_errors_total` | counter | — | Refused attempts to advance the group position. |
+| `seagull_backbone_batches_lost_total` | counter | `reason` | Batches this reader made durable whose commit its group refused, because the group no longer knew its session (`unknown_member_id`) or had moved past its generation (`illegal_generation`); only a member the group says holds their partitions moves its position past them. Both series are exported at zero from the reader's start. |
 | `seagull_backbone_consumer_lag_records` | gauge | `topic`, `partition` | Records between the committed processing position and the end of the partition. |
 | `seagull_backbone_consumer_lag_seconds` | gauge | `topic`, `partition` | Age of the oldest record this reader fetched and has not committed, by topic and partition; zero once it reached the end of the partition. |
 | `seagull_backbone_consumer_lag_refresh_errors_total` | counter | `topic` | Failed attempts to refresh partition end offsets. |
@@ -249,6 +259,7 @@ Logs:
 
 | Event | Level | Fields | Says |
 | --- | --- | --- | --- |
+| `batch_lost` | warn | `topic`, `reason` | The group refused the commit of a batch the reader had made durable, because it no longer knew the reader's session (`unknown_member_id`) or had moved past its generation (`illegal_generation`). The reader goes on once its client has rejoined, and only a member the group says holds the batch's partitions moves its position past it. `topic` names every topic the reader reads, separated by commas. |
 | `state_rebuild_incomplete` | warn | `topic`, `partition`, `position`, `reason` | A reader rebuilding what its rules remember could not read a partition it was handed back far enough: the topic no longer holds records it never decided (`undecided_records_gone`), or the last record it committed, from which the window is measured (`last_committed_record_gone`). Its rules count from where the topic begins. |
 
 ## Services

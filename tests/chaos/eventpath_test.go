@@ -437,7 +437,7 @@ func (p *eventPath) awaitCommittedPast(t *testing.T, admin *kadm.Client, caught 
 		return err == nil && committed[caught.partition] > max(caught.stored, caught.committed)
 	})
 	if !past {
-		t.Fatalf("the restarted event writer did not commit past partition %d offset %d within %s", caught.partition, caught.stored, within)
+		t.Fatalf("the event writer did not commit past partition %d offset %d within %s", caught.partition, caught.stored, within)
 	}
 }
 

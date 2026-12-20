@@ -67,6 +67,7 @@ func projector(ctx context.Context) error {
 		FetchMinBytes: settings.fetchMinBytes,
 		Metrics:       reading,
 		Security:      settings.security,
+		Logger:        platform.Logger(),
 	})
 	if err != nil {
 		return err

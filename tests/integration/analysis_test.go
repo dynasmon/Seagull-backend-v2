@@ -55,6 +55,7 @@ func TestTheEngineConsumesTheBackboneInAGroupOfItsOwn(t *testing.T) {
 		MaxRecords:   500,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)
@@ -199,6 +200,7 @@ func TestACountingRuleDecidesOnceTheWindowReachesItsThreshold(t *testing.T) {
 		MaxRecords:   500,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)
@@ -292,6 +294,7 @@ func TestASequenceIsDecidedOffTheBackboneWhateverOrderItArrivesIn(t *testing.T) 
 		MaxRecords:   500,
 		FetchMaxWait: 200 * time.Millisecond,
 		Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build the consumer: %v", err)

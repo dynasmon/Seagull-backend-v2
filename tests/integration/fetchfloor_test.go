@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -55,6 +56,7 @@ func deliveriesOfATrickle(t *testing.T, addresses []string, floor int) int {
 		FetchMaxWait:  floorWait,
 		FetchMinBytes: floor,
 		Metrics:       readerMetrics(),
+		Logger:        slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatalf("build consumer: %v", err)

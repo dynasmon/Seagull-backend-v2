@@ -89,7 +89,7 @@ networks:
 
 services:
   redpanda:
-    image: redpandadata/redpanda:v26.2.7@sha256:43545ee03966431f5451e0b3c1e651b39fbe3eb383360220311021f50133b649
+    image: redpandadata/redpanda:v26.2.8@sha256:4c1941bf2ed85373bca4fc1a290b0462738e0ef2369c018ef006e56461f77f5d
     command:
       - redpanda
       - start
@@ -134,7 +134,7 @@ services:
     <<: *hardening
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.44.3@sha256:4df95084ff95ba95fbe0c512f199b214a738f913fa9e23d2b5e379fffdfa62fc
+    image: clickhouse/clickhouse-server:26.8.64.6@sha256:f490c33d873962c6f0cd5284ae35cb4f1672d7509098d75870d79909f61a2f92
     restart: unless-stopped
     logging: *logging
     networks: [backbone]
@@ -784,7 +784,7 @@ services:
   # Scrapes on operations and answers Grafana on observability. Its image runs
   # as nobody, who owns the storage a fresh volume is made with.
   prometheus:
-    image: prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9
+    image: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
     profiles: [observability]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -805,7 +805,7 @@ services:
   # between starts. Grafana reads the admin password from the file itself: $$
   # keeps Compose from expanding what Grafana expands.
   grafana:
-    image: grafana/grafana:13.3.2-distroless@sha256:d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7
+    image: grafana/grafana:13.4.0-distroless@sha256:c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
     profiles: [observability]
     networks: [observability]
     ports:

@@ -105,7 +105,7 @@ jobs:
           retention-days: 30
 
   agent-chaos:
-    name: what the platform keeps of every event an installed agent delivers while it is killed over and over and its broker hangs and then dies
+    name: what the platform keeps of every event an installed agent delivers while it is killed over and over, its gateway hears nothing from the broker and then the broker dies
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -124,7 +124,7 @@ jobs:
             sleep "$((attempt * 15))"
             attempt="$((attempt + 1))"
           done
-      - name: install the pinned agent on this runner, kill it while the broker hangs and then dies under this commit's gateway and event writer, and count every event it delivered by identity
+      - name: install the pinned agent on this runner, kill it while this commit's gateway hears nothing from the broker and then the broker dies, under that gateway and this commit's event writer, and count every event it delivered by identity
         run: make test-agent-chaos CHAOS_AGENT_HOST=runner
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

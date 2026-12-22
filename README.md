@@ -171,7 +171,7 @@ make test-race         # the same under the race detector
 make test-integration  # against a live Redpanda and ClickHouse, including crash, replay and rebalance
 make test-load         # ingest load scenarios
 make test-chaos        # this commit's executables under a failing or full broker, three brokers killed and hung in turn, stores, readers, links and both deciders, every event, detection, alert, stored record, finding and silence counted; CHAOS_RUN and CHAOS_SKIP pick scenarios
-make test-agent-chaos  # the agent this repository pins, installed from its package and killed over and over while the broker hangs and then dies, every event it delivered counted by identity
+make test-agent-chaos  # the agent this repository pins, installed from its package and killed over and over while its gateway hears nothing from the broker and then the broker dies, every event it delivered counted by identity
 make test-soak         # this commit's data plane under a fleet of 1,000 agents with bursts and hourly outages for SOAK_DURATION (3h by default): what it kept, how it recovered, whether any process grew
 make test-soak-compare # this commit and SOAK_REFERENCE_COMMIT in turn under that fleet, A B A B: what an event costs each process, the p99, each reader's drain, what each holds once drained
 make test-alerts       # the scrape configuration and the operational alert rules

@@ -172,6 +172,8 @@ make test-integration  # against a live Redpanda and ClickHouse, including crash
 make test-load         # ingest load scenarios
 make test-chaos        # this commit's executables under a failing or full broker, three brokers killed and hung in turn, stores, readers, links and both deciders, every event, detection, alert, stored record, finding and silence counted; CHAOS_RUN and CHAOS_SKIP pick scenarios
 make test-agent-chaos  # the agent this repository pins, installed from its package and killed over and over while the broker hangs and then dies, every event it delivered counted by identity
+make test-soak         # this commit's data plane under a fleet of 1,000 agents with bursts and hourly outages for SOAK_DURATION (3h by default): what it kept, how it recovered, whether any process grew
+make test-soak-compare # this commit and SOAK_REFERENCE_COMMIT in turn under that fleet, A B A B: what an event costs each process, the p99, each reader's drain, what each holds once drained
 make test-alerts       # the scrape configuration and the operational alert rules
 make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages
@@ -183,6 +185,13 @@ The chaos suites fail this commit's executables from outside and judge every
 failure by what the platform kept of each record, counted by its identity. They
 run every day and by hand, never as a check a merge waits for.
 [ADR 65](docs/decisions/0065-recovery-is-proven-on-the-executables-a-commit-builds-and-judged-by-what-the-platform-kept.md)
+
+The soak runs this commit's data plane for hours under a reference fleet and
+judges what it kept, how it recovered and whether it grew. The comparison runs
+this commit and a pinned reference in turn on one runner, every day, and calls
+a metric worse only when both legs are, past a share measured from the
+reference against itself.
+[ADR 67](docs/decisions/0067-the-platform-is-soaked-under-a-reference-fleet-and-compared-with-a-pinned-reference.md)
 
 ## Delivery
 

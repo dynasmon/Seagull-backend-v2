@@ -44,13 +44,15 @@ const (
 
 // The agent of the commit the repository pins, installed from its package and
 // run by systemd, delivers to this commit's gateway and event writer while its
-// native test kills it over and over and the suite hangs the broker and then
-// kills it. A batch the gateway refused at its budget lands once the broker
-// wakes, though seconds later and ahead of anything published after it, so the
-// suite kills the broker only once the backbone took a write again; the agent
-// sends that batch again, and the backbone holds some events twice. Every
-// outcome the test had sshd decide is counted by the identity of its event: on
-// the backbone at least once, and kept once by the store.
+// native test kills it over and over and the suite deafens the gateway's link to
+// the broker and then kills the broker. The broker writes the batch the gateway
+// sent across the deafened link, the gateway refuses it at its budget, and the
+// agent sends it again, so the backbone holds some events twice. A hung broker
+// would not: the gateway closes the connection of a request it gives up on, and
+// the woken broker may drop it, or take first the batch sent again under the
+// producer's next epoch, which fences it. Every outcome the test had sshd decide
+// is counted by the identity of its event: on the backbone at least once, and
+// kept once by the store.
 func TestEveryEventAnInstalledAgentDeliversThroughItsKillsAndABrokerOutageIsKeptOnce(t *testing.T) {
 	i := need(t)
 	gate := needAgentGate(t)
@@ -110,11 +112,12 @@ func needAgentGate(t *testing.T) agentGate {
 
 type agentLoop struct {
 	watch
-	owner   string
-	own     broker.Topology
-	gateway *harness.Process
-	writer  *harness.Process
-	backend string
+	owner    string
+	own      broker.Topology
+	crossing *link
+	gateway  *harness.Process
+	writer   *harness.Process
+	backend  string
 }
 
 func startAgentLoop(t *testing.T, i *installation) *agentLoop {
@@ -139,7 +142,9 @@ func startAgentLoop(t *testing.T, i *installation) *agentLoop {
 		"SEAGULL_EVENT_STORE_TLS":           "false",
 	})
 	address := harness.FreeAddress(t)
-	loop.gateway = i.launchGateway(t, address, settings)
+	crossing, linked := i.linkedBackbone(t, settings)
+	loop.crossing = crossing
+	loop.gateway = i.launchGateway(t, address, linked)
 	loop.writer = i.Launch(t, "event-writer", writer)
 	loop.gateway.AwaitReady(t, time.Minute)
 	loop.writer.AwaitReady(t, time.Minute)
@@ -319,12 +324,9 @@ func (n *nativeTest) stop() {
 func (l *agentLoop) outage(t *testing.T) (time.Time, time.Time) {
 	t.Helper()
 	stopped := time.Now()
-	l.Compose(t, "pause", "redpanda")
-	l.heal(t, "unpause", "redpanda")
-	time.Sleep(time.Until(stopped.Add(hungOutage)))
-	l.Compose(t, "unpause", "redpanda")
-	l.AwaitBackbone(t, 2*time.Minute)
-	l.awaitTaken(t, l.ends(t, l.own.Events.Name), time.Minute)
+	l.crossing.deafen()
+	time.Sleep(hungOutage)
+	l.crossing.heal()
 	l.Compose(t, "kill", "redpanda")
 	l.heal(t, "start", "redpanda")
 	time.Sleep(shortOutage)
@@ -335,24 +337,6 @@ func (l *agentLoop) outage(t *testing.T) (time.Time, time.Time) {
 		t.Fatal(err)
 	}
 	return stopped, started
-}
-
-func (l *agentLoop) awaitTaken(t *testing.T, held map[int32]int64, within time.Duration) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), within)
-	defer cancel()
-	taken := harness.AwaitCondition(ctx, 100*time.Millisecond, func() bool {
-		listed, err := l.admin.ListEndOffsets(ctx, l.own.Events.Name)
-		if err != nil {
-			return false
-		}
-		grown := false
-		listed.Each(func(end kadm.ListedOffset) { grown = grown || (end.Err == nil && end.Offset > held[end.Partition]) })
-		return grown
-	})
-	if !taken {
-		t.Fatalf("the backbone took no event of the agent's within %s of the broker waking, past %v", within, held)
-	}
 }
 
 type agentReport struct {

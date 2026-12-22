@@ -5,6 +5,11 @@
 > batch lost, counted and said once, and the reader goes on; the suite proves it
 > with an event writer frozen past its session between its write and its commit.
 
+> Amended by [ADR 68](0068-the-installed-agents-batch-is-held-twice-through-a-link-deaf-to-the-broker-never-through-a-hung-broker.md):
+> the agent scenario deafens its gateway's link to the broker for 20 s instead
+> of hanging the broker, since a batch the gateway gives up on in a hang may
+> never land, and then kills the broker for 15 s.
+
 ## Context
 
 BE-041 asked for durability and recovery to be proven under real failures, with

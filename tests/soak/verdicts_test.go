@@ -4,7 +4,9 @@ package soak_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"slices"
@@ -165,10 +167,11 @@ func judgeRecovery(m *sampler, f *fleet) ([]recovery, verdict) {
 		if n+1 < len(disturbances) {
 			until = disturbances[n+1].Began
 		}
-		found := recovery{disturbance: d, Current: -1, Settled: -1, Bound: burstRecovery.Seconds(), PeakLag: map[string]float64{}}
+		bound := burstRecovery
 		if d.Kind == "outage" {
-			found.Bound = outageRecovery.Seconds()
+			bound = outageRecovery
 		}
+		found := recovery{disturbance: d, Current: -1, Settled: -1, Bound: bound.Seconds(), PeakLag: map[string]float64{}}
 		for _, name := range lags {
 			for _, sampled := range m.column(name) {
 				if !sampled.at.Before(d.Began) && sampled.at.Before(until) {
@@ -176,10 +179,20 @@ func judgeRecovery(m *sampler, f *fleet) ([]recovery, verdict) {
 				}
 			}
 		}
-		current := firstAfter(backlog, d.Ended, until, func(value float64) bool { return value <= float64(f.Agents) })
+		// A disturbance that begins inside another's bound does not cut that
+		// one's recovery short: it is sought until a disturbance begins after
+		// the bound has run out, so a late recovery reads as its real time.
+		horizon := last
+		for _, later := range disturbances[n+1:] {
+			if !later.Began.Before(d.Ended.Add(bound)) {
+				horizon = later.Began
+				break
+			}
+		}
+		current := firstAfter(backlog, d.Ended, horizon, func(value float64) bool { return value <= float64(f.Agents) })
 		if !current.IsZero() {
 			found.Current = current.Sub(d.Ended).Seconds()
-			if settled := settledFrom(worst, current, until); !settled.IsZero() {
+			if settled := settledFrom(worst, current, horizon); !settled.IsZero() {
 				found.Settled = settled.Sub(d.Ended).Seconds()
 			}
 		}
@@ -194,6 +207,46 @@ func judgeRecovery(m *sampler, f *fleet) ([]recovery, verdict) {
 		return recoveries, verdict{Name: name, Detail: strings.Join(late, "; ")}
 	}
 	return recoveries, verdict{Name: name, Held: true, Detail: fmt.Sprintf("%d disturbances, each settled under %s of lag within its bound", len(recoveries), settledLag)}
+}
+
+func TestARecoveryIsSoughtUntilItsBoundThoughTheNextDisturbanceBeginsInsideIt(t *testing.T) {
+	started := time.Date(2026, 12, 20, 16, 12, 21, 0, time.UTC)
+	outage := disturbance{Kind: "outage", Began: started.Add(23 * time.Minute), Ended: started.Add(28 * time.Minute)}
+	cases := []struct {
+		name    string
+		current time.Duration
+		held    bool
+	}{
+		{"current before the next burst begins", 390 * time.Second, true},
+		{"current after the next burst began, inside the bound", 480 * time.Second, true},
+		{"current past the bound", 645 * time.Second, false},
+	}
+	for _, c := range cases {
+		f := &fleet{
+			workload: workload{Agents: 1_000, BurstAt: 5 * time.Minute, BurstEvery: 15 * time.Minute, BurstFor: time.Minute},
+			started:  started,
+			ends:     started.Add(40 * time.Minute),
+			outages:  []disturbance{outage},
+		}
+		m := &sampler{index: map[string]int{}, encode: json.NewEncoder(io.Discard)}
+		for at := started; !at.After(f.ends); at = at.Add(sampleEvery) {
+			backlog := 5.0
+			if !at.Before(outage.Began) && at.Before(outage.Ended.Add(c.current)) {
+				backlog = 3_000
+			}
+			m.record(at, map[string]float64{"fleet/backlog/events": backlog, "event-writer/lag_seconds/security.events.raw": 0.4})
+		}
+		recoveries, judged := judgeRecovery(m, f)
+		found := slices.IndexFunc(recoveries, func(r recovery) bool { return r.Kind == "outage" })
+		if found < 0 {
+			t.Fatalf("%s: no recovery judged for the outage in %+v", c.name, recoveries)
+		}
+		want := c.current.Seconds()
+		if got := recoveries[found]; got.Current != want || got.Settled != want || judged.Held != c.held {
+			t.Errorf("%s: the outage was current after %vs and settled after %vs, held %v (%s); want %vs and held %v",
+				c.name, got.Current, got.Settled, judged.Held, judged.Detail, want, c.held)
+		}
+	}
 }
 
 func firstAfter(points []point, from, until time.Time, holds func(float64) bool) time.Time {

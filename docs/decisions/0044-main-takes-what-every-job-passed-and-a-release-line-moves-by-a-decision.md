@@ -159,8 +159,8 @@ git tag -m v1.2.3 v1.2.3 && make verify-tag TAG=v1.2.3 && git push origin v1.2.3
 
 The order matters. On git 2.43, Ubuntu 24.04's, a signature that fails, such as a
 mistyped passphrase, prints an error, exits 0 and leaves an unsigned tag, and a pushed
-tag can neither move nor go. After the push, `.github/workflows/tags.yml`
-(the first job of the agent's `release.yml`, which everything else waits for) runs
+tag can neither move nor go. After the push, the first job of
+`.github/workflows/release.yml`, which everything else in it waits for, runs
 `make verify-tag` again. Whoever may sign is read from `.github/allowed_signers` **on `main`**,
 never from the tag's own tree, or a tag could vouch for itself. An unsigned tag, a
 lightweight tag, a stranger's key and a tag adding its own key were all refused in a
@@ -169,9 +169,9 @@ is what the module proxy already assumes.
 
 GitHub cannot refuse the push itself: what its rulesets require signed is a commit, and
 what a tag points at is a merge commit GitHub signed. So a forged tag can exist, and what
-it cannot do is pass CI or become an agent release. This is a key a person holds, beside
-the agent's keyless attestation of what the workflow built: the attestation says a
-workflow built a package, and the tag says somebody decided to release it.
+it cannot do is pass CI or become a release. This is a key a person holds, beside
+the keyless attestation of what the workflow built: the attestation says a
+workflow built a package or an image, and the tag says somebody decided to release it.
 
 ## Consequences
 

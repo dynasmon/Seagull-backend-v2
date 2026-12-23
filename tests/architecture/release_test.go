@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 var makesImages = regexp.MustCompile(`(?m)^\s*make (?:-C \S+ )?images\b`)
@@ -124,6 +126,32 @@ func TestAJobThatPublishesRunsNothingOfTheRepository(t *testing.T) {
 				t.Errorf("%s, job %s: it may write %s without waiting for the environment that approves a release", file, name, strings.Join(granted, ", "))
 			}
 		}
+	}
+}
+
+func TestAJobThatTakesTheBuiltImagesHoldsThemToWhatBothBuildersListed(t *testing.T) {
+	var release struct {
+		Jobs map[string]yaml.Node `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(read(t, ".github", "workflows", "release.yml"), &release); err != nil {
+		t.Fatal(err)
+	}
+	takers := 0
+	for name, job := range release.Jobs {
+		written, err := yaml.Marshal(&job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(written), "actions/download-artifact@") {
+			continue
+		}
+		takers++
+		if !strings.Contains(string(written), "needs.images.outputs.images") {
+			t.Errorf("%s takes the built images as any job of the run could have left them", name)
+		}
+	}
+	if takers == 0 {
+		t.Error("no job of release.yml takes the built images, so this rule holds nothing")
 	}
 }
 

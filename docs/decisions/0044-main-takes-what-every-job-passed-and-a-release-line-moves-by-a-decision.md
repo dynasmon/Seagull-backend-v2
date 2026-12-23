@@ -193,7 +193,8 @@ workflow built a package, and the tag says somebody decided to release it.
   every pull request but the one that fixes it, which is what was asked for.
 - **Dependabot sees neither the toolchain nor the scanners.** A new Go patch reaches the
   Dockerfile as a pull request that `TestOneToolchainBuildsTheModule` fails until
-  `go.mod` follows, which is the reminder. The scanners are pinned in each `Makefile`.
+  `go.mod` follows, which is the reminder. The scanners are pinned in each `Makefile`,
+  and here so is the BuildKit that decides the bytes of every image.
 - **One toolchain is a state, not an invariant, across repositories.** Each repository
   holds itself to `go.mod`, and comparing them would need one to read another.
 - **The release key is one file on one machine, and it stays out of `~/.ssh`.** It has a

@@ -18,6 +18,11 @@ COMPONENTS := ingest-gateway control-api query-api analysis-engine event-writer 
 VERSION ?= dev
 REVISION ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REPOSITORY ?= dynasmon/Seagull-backend-v2
+REGISTRY ?= ghcr.io/dynasmon/seagull-backend-v2
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+BUILDKIT := moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+IMAGE_BUILDER ?= seagull-images
+IMAGE_BUILD := docker buildx build --builder $(IMAGE_BUILDER) -f deploy/Dockerfile --platform linux/amd64 --provenance=false --sbom=false
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 GOSEC := github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 SCANNER := SEAGULL_RUNTIME_USER="$$(id -u):$$(id -g)" $(COMPOSE_TEST) run --rm --no-deps grype
@@ -69,7 +74,7 @@ SOAK_COMPARED_BINARIES = $(CURDIR)/$(SOAK)/compared/$(or $(SOAK_COMPARED_COMMIT)
 SECURED_BACKBONE := .local/secured-backbone
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-chaos test-agent-chaos test-soak test-soak-compare test-alerts record-agent-answers record-starting-rules record-dashboards bench build images scan-images \
+        test-load test-chaos test-agent-chaos test-soak test-soak-compare test-alerts record-agent-answers record-starting-rules record-dashboards bench build image-builder images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -93,7 +98,8 @@ help:
 	@echo "record-dashboards   draw every service's dashboard from docs/observability.md into deploy/grafana/dashboards/services"
 	@echo "bench               run the hot-path benchmarks"
 	@echo "build               build every component into $(DIST)"
-	@echo "images              build the container image of every component"
+	@echo "image-builder       start the pinned BuildKit the images are built in and have it fetch all they are built from; make images does it too"
+	@echo "images              build the image of every component into $(DIST)/images, the same bytes on any machine, each with its bill of materials (SPDX), and list them by digest in images.json; removes its builder"
 	@echo "scan-images         refuse a built image holding a fixable high or critical vulnerability"
 	@echo "scan-infrastructure report what is known of the images this project runs and builds on"
 	@echo "dev-pki             mint development certificates into $(PKI) for HOSTS, keeping what still serves"
@@ -264,28 +270,36 @@ build:
 	    -o $(DIST)/$$component ./cmd/$$component || exit 1; \
 	done
 
-images:
-	@for component in $(COMPONENTS); do \
-	  docker build -f deploy/Dockerfile \
+image-builder:
+	@docker buildx inspect $(IMAGE_BUILDER) 2> /dev/null | grep -qF '$(BUILDKIT)' || { \
+	  docker buildx rm $(IMAGE_BUILDER) > /dev/null 2>&1; \
+	  docker buildx create --name $(IMAGE_BUILDER) --driver docker-container --driver-opt image=$(BUILDKIT) --bootstrap; }
+	$(IMAGE_BUILD) --target modules .
+
+images: image-builder
+	@mkdir -p $(DIST)/images
+	@trap 'docker buildx rm $(IMAGE_BUILDER)' EXIT; \
+	for component in $(COMPONENTS); do \
+	  echo "building the image of $$component"; \
+	  SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(IMAGE_BUILD) \
 	    --build-arg COMPONENT=$$component \
 	    --build-arg VERSION=$(VERSION) \
 	    --build-arg REVISION=$(REVISION) \
-	    -t seagull-v2/$$component:$(VERSION) . || exit 1; \
+	    --output type=oci,dest=$(DIST)/images/$$component.tar,rewrite-timestamp=true . || exit 1; \
 	done
+	$(GO) run ./tools/imagesbom -images $(DIST)/images -registry $(REGISTRY) $(COMPONENTS)
 
 scan-images:
 	@mkdir -p $(DIST)/images $(DIST)/grype
 	@for component in $(COMPONENTS); do \
 	  echo "scanning $$component"; \
-	  docker save -o $(DIST)/images/$$component.tar seagull-v2/$$component:$(VERSION) || exit 1; \
-	  $(SCANNER) docker-archive:/images/$$component.tar --fail-on high --only-fixed || exit 1; \
-	  rm -f $(DIST)/images/$$component.tar; \
+	  $(SCANNER) oci-archive:/images/$$component.tar --fail-on high --only-fixed || exit 1; \
 	done
 
 scan-infrastructure:
 	@mkdir -p $(DIST)/images $(DIST)/grype
 	@for image in $$( ($(COMPOSE_TEST) --profile alerts --profile observability --profile scan config --images | grep '@sha256:'; \
-	  sed -n 's/^FROM \([^ ]*@sha256:[0-9a-f]*\).*/\1/p' deploy/Dockerfile) | sort -u); do \
+	  sed -n 's/^FROM \([^ ]*@sha256:[0-9a-f]*\).*/\1/p' deploy/Dockerfile; echo $(BUILDKIT)) | sort -u); do \
 	  echo "scanning $$image"; \
 	  $(SCANNER) registry:$$image --only-fixed || exit 1; \
 	done

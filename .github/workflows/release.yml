@@ -140,10 +140,18 @@ jobs:
         with:
           name: images
           path: images
+      - name: refuse a list or a bill of materials other than what both builders made
+        env:
+          IMAGES: ${{ needs.images.outputs.images }}
+        run: |
+          test -n "$IMAGES"
+          test "$(cat images/images.json)" = "$IMAGES"
+          jq -r '.[] | "\(.materials | ltrimstr("sha256:"))  images/\(.component).spdx.json"' images/images.json | sha256sum --check --strict
       - name: draft the release, naming every image by its digest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mapfile -t materials < <(jq -r '.[] | "images/\(.component).spdx.json"' images/images.json)
           verification="--repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref $GITHUB_REF --source-digest $GITHUB_SHA --deny-self-hosted-runners"
           cat > notes.md <<EOF
           Seagull backend $GITHUB_REF_NAME, as one linux/amd64 image for each component:
@@ -162,4 +170,4 @@ jobs:
           EOF
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "$GITHUB_REF_NAME" --notes-file notes.md images/images.json images/*.spdx.json
+              --title "$GITHUB_REF_NAME" --notes-file notes.md images/images.json "${materials[@]}"

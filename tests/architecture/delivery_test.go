@@ -19,6 +19,7 @@ const githubActions = 15368
 var (
 	imageByDigest = regexp.MustCompile(`^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 	actionByHash  = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}$`)
+	buildsImages  = regexp.MustCompile(`(?m)^BUILDKIT := (\S+)$`)
 	declaredGo    = regexp.MustCompile(`(?m)^toolchain go(\S+)$`)
 	builtWithGo   = regexp.MustCompile(`(?m)^FROM golang:(\d+\.\d+\.\d+)-`)
 )
@@ -94,6 +95,11 @@ func TestEveryImageIsNamedByItsDigest(t *testing.T) {
 			stages = append(stages, fields[3])
 		}
 	}
+	builder := buildsImages.FindSubmatch(read(t, "Makefile"))
+	if builder == nil {
+		t.Fatal("the Makefile names no BUILDKIT, so whatever builder a machine has decides the bytes of an image")
+	}
+	named = append(named, string(builder[1]))
 	if len(named) < 5 {
 		t.Fatalf("found %d images, which is fewer than the platform runs on", len(named))
 	}

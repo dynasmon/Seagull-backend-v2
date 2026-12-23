@@ -199,6 +199,26 @@ reference against itself.
 pinned by digest, actions by commit, and release tags are signed.
 [ADR 44](docs/decisions/0044-main-takes-what-every-job-passed-and-a-release-line-moves-by-a-decision.md)
 
+A release is a tag `vX.Y.Z` that a signer `main` names signed. Its workflow runs
+every job `main` requires on the tagged commit and builds the image of every
+component on two builders, for linux/amd64. Only bytes both builders wrote are
+published, to `ghcr.io/dynasmon/seagull-backend-v2/<component>`, each with SLSA
+provenance and an SPDX bill of materials of what the image holds, attested through
+Sigstore and kept beside it in the registry. The draft release a maintainer
+publishes names every image by its digest. Verify an image before running it, with
+a GitHub CLI that has `gh attestation` (Ubuntu 24.04's own, 2.45, predates it):
+
+```bash
+gh attestation verify oci://ghcr.io/dynasmon/seagull-backend-v2/ingest-gateway@sha256:... \
+  --repo dynasmon/Seagull-backend-v2 \
+  --signer-workflow dynasmon/Seagull-backend-v2/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+```
+
+The same command with `--predicate-type https://spdx.dev/Document/v2.3` verifies the
+bill of materials. `make images VERSION=vX.Y.Z` at the tag writes the same images
+again, digest for digest, into `dist/images`.
+
 ## Further reading
 
 - [Architecture decisions](docs/decisions): why the platform looks like this, one record per decision.

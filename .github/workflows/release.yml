@@ -1,0 +1,173 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signature:
+    name: release tag signature
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: fetch the tag as it was pushed, and main, which names who may sign it
+        run: git fetch --force --no-tags origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME" +refs/heads/main:refs/remotes/origin/main
+      - name: refuse a tag no signer of main signed
+        run: make verify-tag TAG="$GITHUB_REF_NAME"
+
+  ci:
+    name: every job main requires, on the tagged commit
+    needs: signature
+    uses: ./.github/workflows/ci.yml
+
+  codeql:
+    name: the code analysis main requires, on the tagged commit
+    needs: signature
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  images:
+    name: every image of the tagged commit, from two builders
+    needs: signature
+    uses: ./.github/workflows/images.yml
+    with:
+      version: ${{ github.ref_name }}
+
+  publish:
+    name: publish ${{ matrix.image.component }}
+    needs: [ci, codeql, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMPONENT: ${{ matrix.image.component }}
+      IMAGE: ${{ matrix.image.image }}
+      DIGEST: ${{ matrix.image.digest }}
+      MATERIALS: ${{ matrix.image.materials }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: images
+          path: images
+      - name: push the image, by the digest both builders gave it
+        run: |
+          echo "${MATERIALS#sha256:}  images/$COMPONENT.spdx.json" | sha256sum --check
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          skopeo copy --retry-times 5 --preserve-digests "oci-archive:images/$COMPONENT.tar" "docker://$IMAGE@$DIGEST"
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ matrix.image.image }}
+          subject-digest: ${{ matrix.image.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ matrix.image.image }}
+          subject-digest: ${{ matrix.image.digest }}
+          sbom-path: images/${{ matrix.image.component }}.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: verify the image as an operator does, and refuse a changed one
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          verify() {
+            gh attestation verify "$@" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+              --deny-self-hosted-runners
+          }
+          verify "oci://$IMAGE@$DIGEST"
+          verify "oci://$IMAGE@$DIGEST" --bundle-from-oci
+          verify "oci://$IMAGE@$DIGEST" --bundle-from-oci --predicate-type https://spdx.dev/Document/v2.3 --format json > "$RUNNER_TEMP/verified.json"
+          jq -S '[.. | objects | select(.predicateType? == "https://spdx.dev/Document/v2.3")][0].predicate' "$RUNNER_TEMP/verified.json" > "$RUNNER_TEMP/attested.spdx.json"
+          diff <(jq -S . "images/$COMPONENT.spdx.json") "$RUNNER_TEMP/attested.spdx.json"
+          skopeo inspect --raw "docker://$IMAGE@$DIGEST" > "$RUNNER_TEMP/manifest.json"
+          verify "$RUNNER_TEMP/manifest.json" --bundle "$PROVENANCE"
+          printf '\n' >> "$RUNNER_TEMP/manifest.json"
+          if verify "$RUNNER_TEMP/manifest.json" --bundle "$PROVENANCE"; then
+            echo "an image whose manifest changed verifies" >&2
+            exit 1
+          fi
+      - name: name the verified image by its version, which names one image for good
+        run: |
+          if held="$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE:$GITHUB_REF_NAME" 2> "$RUNNER_TEMP/refusal")"; then
+            if [ "$held" != "$DIGEST" ]; then
+              echo "$IMAGE:$GITHUB_REF_NAME already names $held" >&2
+              exit 1
+            fi
+          elif ! grep -q 'manifest unknown' "$RUNNER_TEMP/refusal"; then
+            cat "$RUNNER_TEMP/refusal" >&2
+            exit 1
+          fi
+          skopeo copy --retry-times 5 --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$GITHUB_REF_NAME"
+      - name: refuse an image nobody can pull without an account
+        run: test "$(skopeo inspect --no-creds --no-tags --format '{{.Digest}}' "docker://$IMAGE:$GITHUB_REF_NAME")" = "$DIGEST"
+
+  draft:
+    name: draft the release
+    needs: [images, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: images
+          path: images
+      - name: refuse a list or a bill of materials other than what both builders made
+        env:
+          IMAGES: ${{ needs.images.outputs.images }}
+        run: |
+          test -n "$IMAGES"
+          test "$(cat images/images.json)" = "$IMAGES"
+          jq -r '.[] | "\(.materials | ltrimstr("sha256:"))  images/\(.component).spdx.json"' images/images.json | sha256sum --check --strict
+      - name: draft the release, naming every image by its digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t materials < <(jq -r '.[] | "images/\(.component).spdx.json"' images/images.json)
+          verification="--repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml --source-ref $GITHUB_REF --source-digest $GITHUB_SHA --deny-self-hosted-runners"
+          cat > notes.md <<EOF
+          Seagull backend $GITHUB_REF_NAME, as one linux/amd64 image for each component:
+
+          $(jq -r '"| Component | Image |", "|---|---|", (.[] | "| \(.component) | `\(.image)@\(.digest)` |")' images/images.json)
+
+          Verify an image before running it, by its digest:
+
+              gh attestation verify oci://$(jq -r '.[0] | "\(.image)@\(.digest)"' images/images.json) $verification
+
+          The same command with --predicate-type https://spdx.dev/Document/v2.3 verifies its bill of materials, which is also here, as $(jq -r '.[0].component' images/images.json).spdx.json for that image. images.json lists every image.
+
+          Two builders built commit $GITHUB_SHA into these same images, and make images VERSION=$GITHUB_REF_NAME at $GITHUB_REF_NAME writes them again.
+
+          Before they were published, that commit passed every job main requires, and no image held a fixable high or critical vulnerability known that day.
+          EOF
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file notes.md images/images.json "${materials[@]}"

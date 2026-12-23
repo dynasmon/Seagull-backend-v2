@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - name: fetch what the components are built from and the image that scans them
         run: |
           attempt=1
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - name: fetch what the components are built from
         run: |
           attempt=1

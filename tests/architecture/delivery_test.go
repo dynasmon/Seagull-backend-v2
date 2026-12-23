@@ -19,20 +19,39 @@ const githubActions = 15368
 var (
 	imageByDigest = regexp.MustCompile(`^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 	actionByHash  = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}$`)
+	calledLocally = regexp.MustCompile(`^\./\.github/workflows/([a-z]+\.yml)$`)
 	buildsImages  = regexp.MustCompile(`(?m)^BUILDKIT := (\S+)$`)
 	declaredGo    = regexp.MustCompile(`(?m)^toolchain go(\S+)$`)
 	builtWithGo   = regexp.MustCompile(`(?m)^FROM golang:(\d+\.\d+\.\d+)-`)
 )
 
 type workflow struct {
+	On          map[string]any         `yaml:"on"`
+	Permissions map[string]string      `yaml:"permissions"`
+	Jobs        map[string]workflowJob `yaml:"jobs"`
+}
+
+type workflowJob struct {
+	Name        string            `yaml:"name"`
+	Uses        string            `yaml:"uses"`
+	Needs       jobNames          `yaml:"needs"`
+	Environment string            `yaml:"environment"`
 	Permissions map[string]string `yaml:"permissions"`
-	Jobs        map[string]struct {
-		Name  string `yaml:"name"`
-		Steps []struct {
-			Uses string            `yaml:"uses"`
-			With map[string]string `yaml:"with"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
+	Steps       []struct {
+		Uses string            `yaml:"uses"`
+		Run  string            `yaml:"run"`
+		With map[string]string `yaml:"with"`
+	} `yaml:"steps"`
+}
+
+type jobNames []string
+
+func (n *jobNames) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*n = jobNames{node.Value}
+		return nil
+	}
+	return node.Decode((*[]string)(n))
 }
 
 func read(t *testing.T, path ...string) []byte {
@@ -111,12 +130,24 @@ func TestEveryImageIsNamedByItsDigest(t *testing.T) {
 }
 
 func TestEveryActionIsNamedByItsCommit(t *testing.T) {
-	for name, parsed := range workflows(t) {
+	declared := workflows(t)
+	for name, parsed := range declared {
 		for id, job := range parsed.Jobs {
 			for _, step := range job.Steps {
 				if step.Uses != "" && !actionByHash.MatchString(step.Uses) {
 					t.Errorf("%s, job %s: %s is named by a tag, which its owner can move: name it by its commit", name, id, step.Uses)
 				}
+			}
+			if job.Uses == "" {
+				continue
+			}
+			called := calledLocally.FindStringSubmatch(job.Uses)
+			if called == nil {
+				t.Errorf("%s, job %s: %s is not a workflow of this repository at the commit that runs", name, id, job.Uses)
+				continue
+			}
+			if _, callable := declared[called[1]].On["workflow_call"]; !callable {
+				t.Errorf("%s, job %s: %s cannot be called", name, id, called[1])
 			}
 		}
 	}

@@ -44,17 +44,19 @@ jobs:
         run: make gosec
 
   images:
-    name: what is known today of every image
+    name: whether two builders still make every image alike, and what is known today of each
+    uses: ./.github/workflows/images.yml
+    with:
+      version: scheduled
+
+  infrastructure:
+    name: what is known today of the images the platform runs and builds on
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: build every component image
-        run: make images VERSION=scheduled REVISION=${{ github.sha }}
-      - name: refuse a component image holding a fixable high or critical vulnerability
-        run: make scan-images VERSION=scheduled
       - name: report what is known of the images the platform runs and builds on
         run: make scan-infrastructure
 

@@ -47,6 +47,18 @@ func TestAnImageIsPublishedOnlyOnceTwoBuildersMadeItAlike(t *testing.T) {
 	}
 }
 
+func TestTheBuildersOfTheImagesRestoreNoCache(t *testing.T) {
+	for name, job := range workflows(t)["images.yml"].Jobs {
+		for _, step := range job.Steps {
+			action, _, _ := strings.Cut(step.Uses, "@")
+			sets := strings.HasPrefix(action, "actions/setup-") && step.With["cache"] != "false"
+			if sets || strings.HasPrefix(action, "actions/cache") {
+				t.Errorf("%s of images.yml restores through %s what another run cached, which could mislead both builders alike", name, action)
+			}
+		}
+	}
+}
+
 func TestEveryCommandIsReleasedAsAnImage(t *testing.T) {
 	built := builtComponents.FindSubmatch(read(t, "Makefile"))
 	if built == nil {

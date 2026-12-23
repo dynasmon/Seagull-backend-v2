@@ -81,9 +81,17 @@ func TestEveryImageIsNamedByItsDigest(t *testing.T) {
 			}
 		}
 	}
+	stages := []string{"scratch"}
 	for line := range strings.Lines(string(read(t, "deploy", "Dockerfile"))) {
-		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "FROM" && fields[1] != "scratch" {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "FROM" {
+			continue
+		}
+		if !slices.Contains(stages, fields[1]) {
 			named = append(named, fields[1])
+		}
+		if len(fields) == 4 && fields[2] == "AS" {
+			stages = append(stages, fields[3])
 		}
 	}
 	if len(named) < 5 {

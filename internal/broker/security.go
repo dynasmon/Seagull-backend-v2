@@ -71,6 +71,11 @@ func LoadSecurity(parser *config.Parser, component string) Security {
 	if security.Authenticated() && security.User == "" {
 		security.User = component
 	}
+	if security.Mechanism != "" {
+		if err := security.Validate(); err != nil {
+			parser.Refuse("SEAGULL_BACKBONE_*", err)
+		}
+	}
 	return security
 }
 

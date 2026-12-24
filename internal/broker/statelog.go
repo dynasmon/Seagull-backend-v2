@@ -17,7 +17,8 @@ import (
 // the same records instead of half each.
 type StateLog struct {
 	client     *kgo.Client
-	admin      *kadm.Client
+	ends       func(ctx context.Context) (kadm.ListedOffsets, error)
+	poll       func(ctx context.Context) ([]Record, error)
 	topic      string
 	maxRecords int
 	denials    *Denials
@@ -52,14 +53,18 @@ func NewStateLog(config Config, maxRecords int) (*StateLog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create backbone client: %w", err)
 	}
-	return &StateLog{client: client, admin: kadm.NewClient(client), topic: config.Topic, maxRecords: maxRecords, denials: config.Security.denials, delivered: map[int32]int64{}}, nil
+	log := &StateLog{client: client, topic: config.Topic, maxRecords: maxRecords, denials: config.Security.denials, delivered: map[int32]int64{}}
+	admin := kadm.NewClient(client)
+	log.ends = func(ctx context.Context) (kadm.ListedOffsets, error) { return admin.ListEndOffsets(ctx, log.topic) }
+	log.poll = log.fetch
+	return log, nil
 }
 
 // Everything written before this call, and then nothing. A process reads the
 // whole log before it serves, so it never answers from a state it has only seen
 // part of.
 func (l *StateLog) Replay(ctx context.Context, deliver Deliver) error {
-	ends, err := l.admin.ListEndOffsets(ctx, l.topic)
+	ends, err := listAgain(ctx, l.ends, unansweredBudget, unansweredPause)
 	if err != nil {
 		l.denials.observe(err)
 		return fmt.Errorf("read the end of %s: %w", l.topic, named(err))
@@ -111,7 +116,7 @@ func (l *StateLog) Follow(ctx context.Context, deliver Deliver) error {
 // has not delivered yet, and when the newest record it delivered was written. A
 // reader is current as of the moment it asked when nothing is behind.
 func (l *StateLog) Behind(ctx context.Context) (int64, time.Time, error) {
-	ends, err := l.admin.ListEndOffsets(ctx, l.topic)
+	ends, err := l.ends(ctx)
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("read the end of %s: %w", l.topic, err)
 	}
@@ -141,7 +146,7 @@ func (l *StateLog) advance(records []Record) {
 	}
 }
 
-func (l *StateLog) poll(ctx context.Context) ([]Record, error) {
+func (l *StateLog) fetch(ctx context.Context) ([]Record, error) {
 	fetches := l.client.PollRecords(ctx, l.maxRecords)
 	if fetches.IsClientClosed() {
 		return nil, errors.New("the state reader was closed")

@@ -206,6 +206,11 @@ A commit that reaches no broker, refused at the dial or closed before anything
 answers, is made again for up to 30 s, the time the client gives a commit, so a
 reader whose group's coordinating broker dies or is starting again keeps its
 process while the backbone moves the group to another broker.
+A partition between two leaders is answered for by no broker. The analysis engine
+asking where the window it rebuilds starts, and a process reading a log whole
+before it serves, ask again for up to 30 s and then end, so neither goes on from
+a window left empty or a log read short. A group that moves on while a window is
+rebuilt ends nothing: whoever holds the partitions next rebuilds them.
 A reader is handed partitions and gives them back as replicas come and go, and
 says how many of each topic it holds from its start, before the group has handed
 it any.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -30,7 +31,9 @@ type Recovery func(held int32) (time.Duration, error)
 // group keeps the position it held until the read back passes it: the client
 // treats a position moved here as no commit at all and would commit wherever the
 // read back had reached, so a reader stopped there would be put back one more
-// window at its next assignment, and its metrics would time what it re-read.
+// window at its next assignment, and its metrics would time what it re-read. A
+// group that moves on meanwhile ends the context asked under: that is not the
+// backbone refusing, and whoever is given the partitions next rebuilds them.
 func (c *Consumer) rebuild(ctx context.Context, offsets map[string]map[int32]kgo.Offset) (map[string]map[int32]kgo.Offset, error) {
 	if c.recovery == nil {
 		return offsets, nil
@@ -44,7 +47,14 @@ func (c *Consumer) rebuild(ctx context.Context, offsets map[string]map[int32]kgo
 	if window <= 0 || len(offsets[topic]) == 0 {
 		return offsets, nil
 	}
-	return c.rewind(ctx, topic, offsets, window)
+	rebuilt, err := c.rewind(ctx, topic, offsets, window)
+	switch {
+	case err == nil:
+		return rebuilt, nil
+	case ctx.Err() != nil:
+		return nil, err
+	}
+	return nil, c.refuse(err)
 }
 
 func (c *Consumer) rewind(ctx context.Context, topic string, offsets map[string]map[int32]kgo.Offset, window time.Duration) (map[string]map[int32]kgo.Offset, error) {
@@ -58,18 +68,17 @@ func (c *Consumer) rewind(ctx context.Context, topic string, offsets map[string]
 		return offsets, nil
 	}
 
-	starts, err := c.endOffsets.ListStartOffsets(ctx, topic)
+	starts, err := listAgain(ctx, func(ctx context.Context) (kadm.ListedOffsets, error) {
+		return c.endOffsets.ListStartOffsets(ctx, topic, slices.Collect(maps.Keys(committed)))
+	}, unansweredBudget, unansweredPause)
 	if err != nil {
-		return nil, c.refuse(fmt.Errorf("read where %s starts to rebuild detection state: %w", topic, err))
+		return nil, fmt.Errorf("read where %s starts to rebuild detection state: %w", topic, err)
 	}
 	held := make(map[int32]int64, len(committed))
 	for partition, position := range committed {
 		start, found := starts.Lookup(topic, partition)
-		switch {
-		case found && start.Err != nil:
-			return nil, c.refuse(fmt.Errorf("read where partition %d of %s starts: %w", partition, topic, start.Err))
-		case !found || start.Offset < 0:
-			return nil, c.refuse(fmt.Errorf("the backbone did not say where partition %d of %s starts", partition, topic))
+		if !found || start.Offset < 0 {
+			return nil, fmt.Errorf("the backbone did not say where partition %d of %s starts", partition, topic)
 		}
 		switch {
 		case position < start.Offset:
@@ -86,7 +95,7 @@ func (c *Consumer) rewind(ctx context.Context, topic string, offsets map[string]
 
 	stopped, err := c.lastRecordTimes(ctx, held)
 	if err != nil {
-		return nil, c.refuse(fmt.Errorf("read the last records %s committed to rebuild detection state: %w", topic, err))
+		return nil, fmt.Errorf("read the last records %s committed to rebuild detection state: %w", topic, err)
 	}
 	from := make(map[int32]int64, len(held))
 	for partition, position := range held {
@@ -101,16 +110,21 @@ func (c *Consumer) rewind(ctx context.Context, topic string, offsets map[string]
 		return offsets, nil
 	}
 
-	listed, err := c.endOffsets.ListOffsetsAfter(ctx, topic, from)
+	listed, err := listAgain(ctx, func(ctx context.Context) (kadm.ListedOffsets, error) {
+		return c.endOffsets.ListOffsetsAfter(ctx, topic, from)
+	}, unansweredBudget, unansweredPause)
 	if err != nil {
-		return nil, c.refuse(fmt.Errorf("read back %s of %s to rebuild detection state: %w", window, topic, err))
+		return nil, fmt.Errorf("read back %s of %s to rebuild detection state: %w", window, topic, err)
 	}
 	rebuilt := maps.Clone(offsets)
 	rebuilt[topic] = maps.Clone(offsets[topic])
 	for partition := range from {
 		position := held[partition]
 		earliest, found := listed.Lookup(topic, partition)
-		if !found || earliest.Err != nil || earliest.Offset < 0 || earliest.Offset >= position {
+		if !found {
+			return nil, fmt.Errorf("the backbone did not say where the last %s of partition %d of %s start", window, partition, topic)
+		}
+		if earliest.Offset < 0 || earliest.Offset >= position {
 			continue
 		}
 		rebuilt[topic][partition] = kgo.NewOffset().At(earliest.Offset).WithEpoch(-1)

@@ -72,9 +72,10 @@ SOAK_COMPARED_REVISION = $(or $(SOAK_COMPARED_COMMIT),$(REVISION))
 SOAK_REFERENCE_BINARIES = $(CURDIR)/$(SOAK)/reference/$(SOAK_REFERENCE_COMMIT)
 SOAK_COMPARED_BINARIES = $(CURDIR)/$(SOAK)/compared/$(or $(SOAK_COMPARED_COMMIT),bin)
 SECURED_BACKBONE := .local/secured-backbone
+COMPOSE_IMAGES := docker compose -p seagull-images -f $(CURDIR)/deploy/compose.yaml -f $(CURDIR)/deploy/compose.images.yaml
 
 .PHONY: help fmt fmt-check vet mod-check lint test test-race test-integration \
-        test-load test-chaos test-agent-chaos test-soak test-soak-compare test-alerts record-agent-answers record-starting-rules record-dashboards bench build image-builder images scan-images \
+        test-load test-chaos test-agent-chaos test-soak test-soak-compare test-alerts record-agent-answers record-starting-rules record-dashboards bench build image-builder images test-images scan-images \
         scan-infrastructure vulncheck gosec verify-tag check-protection dev-pki rotate-dev-pki dev-audit-key dev-store-principals up \
         observability upgrade-backbone down logs clean verify
 
@@ -100,6 +101,7 @@ help:
 	@echo "build               build every component into $(DIST)"
 	@echo "image-builder       start the pinned BuildKit the images are built in and have it fetch all they are built from; make images does it too"
 	@echo "images              build the image of every component into $(DIST)/images, the same bytes on any machine, each with its bill of materials (SPDX), and list them by digest in images.json; removes its builder"
+	@echo "test-images         run every image of $(DIST)/images as production runs it, against stores that take TLS and passwords alone, on a project of its own, and hold each to one checklist: its confinement, its listeners, what it refuses to start with, what it exports, what it is ready on, and a stop under load that ends in time and loses nothing"
 	@echo "scan-images         refuse a built image holding a fixable high or critical vulnerability"
 	@echo "scan-infrastructure report what is known of the images this project runs and builds on"
 	@echo "dev-pki             mint development certificates into $(PKI) for HOSTS, keeping what still serves"
@@ -129,6 +131,7 @@ vet:
 	$(GO) vet -tags load ./tests/...
 	$(GO) vet -tags chaos ./tests/...
 	$(GO) vet -tags soak ./tests/...
+	$(GO) vet -tags images ./tests/...
 
 mod-check:
 	$(GO) mod verify
@@ -288,6 +291,12 @@ images: image-builder
 	    --output type=oci,dest=$(DIST)/images/$$component.tar,rewrite-timestamp=true . || exit 1; \
 	done
 	$(GO) run ./tools/imagesbom -images $(DIST)/images -registry $(REGISTRY) $(COMPONENTS)
+
+test-images:
+	SEAGULL_IMAGES_ARCHIVES=$(abspath $(DIST)/images) \
+	SEAGULL_IMAGES_COMPOSE="$(COMPOSE_IMAGES)" \
+	SEAGULL_IMAGES_DIRECTORY=$(CURDIR)/.local/images \
+	  $(GO) test -tags images -count=1 -timeout 25m -v ./tests/images/...
 
 scan-images:
 	@mkdir -p $(DIST)/images $(DIST)/grype

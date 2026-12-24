@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/signals"
 )
 
 const (
@@ -60,14 +62,14 @@ func readObservedStack(t *testing.T) observedStack {
 }
 
 func TestPrometheusScrapesEveryServiceWhereItAnswers(t *testing.T) {
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 	stack := readObservedStack(t)
 	scraped := map[string][]string{}
 	for _, job := range readScrapeConfiguration(t).ScrapeConfigs {
 		if _, twice := scraped[job.JobName]; twice {
 			t.Errorf("deploy/prometheus/%s scrapes the job %s twice", prometheusConfig, job.JobName)
 		}
-		if document.services[job.JobName] == nil {
+		if document.Services[job.JobName] == nil {
 			t.Errorf("deploy/prometheus/%s scrapes a job %q, and docs/%s declares no service by that name", prometheusConfig, job.JobName, signalContract)
 		}
 		scraped[job.JobName] = []string{}
@@ -75,7 +77,7 @@ func TestPrometheusScrapesEveryServiceWhereItAnswers(t *testing.T) {
 			scraped[job.JobName] = append(scraped[job.JobName], static.Targets...)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(document.services)) {
+	for _, name := range slices.Sorted(maps.Keys(document.Services)) {
 		service, declared := stack.Services[name]
 		if !declared {
 			t.Errorf("docs/%s declares %s, which compose.yaml does not run", signalContract, name)
@@ -107,7 +109,7 @@ func TestPrometheusLoadsEveryRuleFileBesideIt(t *testing.T) {
 // listener and nothing else: the scraper shares none with a store or a broker,
 // and Grafana, which an operator signs in to, reaches the scraper alone.
 func TestTheScraperReachesTheServicesOnANetworkNoStoreJoins(t *testing.T) {
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 	stack := readObservedStack(t)
 	scraper, grafana := stack.Services["prometheus"], stack.Services["grafana"]
 	if !stack.Networks[scrapeNetwork].Internal {
@@ -132,7 +134,7 @@ func TestTheScraperReachesTheServicesOnANetworkNoStoreJoins(t *testing.T) {
 			switch {
 			case slices.Contains(grafana.Networks, network):
 				t.Errorf("grafana shares %s with %s, and it reaches prometheus alone", network, name)
-			case network == scrapeNetwork && document.services[name] == nil:
+			case network == scrapeNetwork && document.Services[name] == nil:
 				t.Errorf("%s joins %s, which the scraper reaches services on, and docs/%s declares no service by that name", name, scrapeNetwork, signalContract)
 			case network != scrapeNetwork && slices.Contains(scraper.Networks, network):
 				t.Errorf("prometheus shares %s with %s, and it reaches what it scrapes on %s alone", network, name, scrapeNetwork)

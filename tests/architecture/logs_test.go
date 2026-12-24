@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/signals"
 )
 
 const (
@@ -23,15 +25,10 @@ var (
 		"Log": "", "LogAttrs": "",
 	}
 	slogLevels    = map[string]string{"LevelDebug": "debug", "LevelInfo": "info", "LevelWarn": "warn", "LevelError": "error"}
-	levelOrder    = []string{"debug", "info", "warn", "error"}
 	handlerFields = []string{"level", "msg", "source", "time"}
 
-	eventName   = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
-	fieldName   = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*(\.\*)?$`)
-	placeholder = regexp.MustCompile(`<[a-z_-]+>`)
-
-	contractEvent = regexp.MustCompile("^\\| `([a-z0-9_]+)` \\| ([a-z, ]+) \\| ([^|]*) \\| (.+) \\|$")
-	contractField = regexp.MustCompile("^\\| `([a-z0-9_]+)` \\| ([^|]+) \\| (.+) \\|$")
+	eventName = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+	fieldName = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*(\.\*)?$`)
 )
 
 type loggedLine struct {
@@ -42,41 +39,20 @@ type loggedLine struct {
 }
 
 type loggedEvent struct {
-	name   string
-	levels []string
-	fields []string
+	signals.Event
 	wheres []string
-}
-
-func (e loggedEvent) String() string {
-	fields := "no field"
-	if len(e.fields) > 0 {
-		fields = strings.Join(e.fields, ", ")
-	}
-	return fmt.Sprintf("%s (%s: %s)", e.name, strings.Join(e.levels, ", "), fields)
-}
-
-func (e loggedEvent) same(other loggedEvent) bool {
-	return e.name == other.name && slices.Equal(e.levels, other.levels) && slices.Equal(e.fields, other.fields)
-}
-
-func severity(level string) int { return slices.Index(levelOrder, level) }
-
-func canonical(event loggedEvent) loggedEvent {
-	event.levels = slices.Compact(slices.SortedFunc(slices.Values(event.levels), func(a, b string) int { return severity(a) - severity(b) }))
-	event.fields = slices.Compact(slices.Sorted(slices.Values(event.fields)))
-	return event
 }
 
 func eventsOf(lines []loggedLine) map[string]loggedEvent {
 	events := map[string]loggedEvent{}
 	for _, line := range lines {
 		event := events[line.event]
-		event.name = line.event
-		event.levels = append(event.levels, line.levels...)
-		event.fields = append(event.fields, line.fields...)
+		event.Name = line.event
+		event.Levels = append(event.Levels, line.levels...)
+		event.Fields = append(event.Fields, line.fields...)
 		event.wheres = append(event.wheres, line.where)
-		events[line.event] = canonical(event)
+		event.Event = event.Canonical()
+		events[line.event] = event
 	}
 	return events
 }
@@ -380,83 +356,38 @@ func (s *instrumentedSource) everyLine() []loggedLine {
 	return lines
 }
 
-func (d signalDocument) logsFor(t *testing.T, executable string) ([]loggedEvent, bool) {
-	t.Helper()
-	if service, isService := d.services[executable]; isService {
-		declared := slices.Clone(service.logs)
-		for _, anchor := range service.carries {
-			declared = append(declared, d.setLogs[anchor]...)
-		}
-		return declared, true
-	}
-	declared, isJob := d.jobLogs[executable]
-	return declared, isJob || slices.Contains(d.jobs, executable)
-}
-
-func (d *signalDocument) readLogRow(t *testing.T, number int, section, heading, line string) {
-	t.Helper()
-	if line == "" || strings.HasPrefix(line, "| Event |") || strings.HasPrefix(line, "| --- |") {
-		return
-	}
-	found := contractEvent.FindStringSubmatch(line)
-	if found == nil {
-		t.Errorf("docs/%s:%d follows Logs: and does not read as | `event` | levels | fields | meaning |", signalContract, number+1)
-		return
-	}
-	event := loggedEvent{name: found[1]}
-	for _, level := range strings.Split(found[2], ",") {
-		level = strings.TrimSpace(level)
-		if severity(level) < 0 {
-			t.Errorf("docs/%s:%d logs %s at %q, which is no level", signalContract, number+1, event.name, level)
-		}
-		event.levels = append(event.levels, level)
-	}
-	for _, field := range backticked.FindAllStringSubmatch(found[3], -1) {
-		event.fields = append(event.fields, placeholder.ReplaceAllString(field[1], "*"))
-	}
-	event = canonical(event)
-	switch section {
-	case "Shared signals":
-		d.setLogs[heading] = append(d.setLogs[heading], event)
-	case "Services":
-		d.services[heading].logs = append(d.services[heading].logs, event)
-	case "Jobs":
-		d.jobLogs[heading] = append(d.jobLogs[heading], event)
-	}
-}
-
 func TestEveryProcessLogsTheEventsItsContractDeclares(t *testing.T) {
 	source := readInstrumentedSource(t)
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 
 	for executable, functions := range source.executables {
 		logged := eventsOf(source.reachedLines(functions))
-		declared, documented := document.logsFor(t, executable)
+		declared, documented := document.LogsFor(t, executable)
 		if !documented {
 			t.Errorf("cmd/%s logs %d events, and docs/%s has no section for it", executable, len(logged), signalContract)
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(logged)) {
 			event := logged[name]
-			at := slices.IndexFunc(declared, func(candidate loggedEvent) bool { return candidate.name == name })
+			at := slices.IndexFunc(declared, func(candidate signals.Event) bool { return candidate.Name == name })
 			switch {
 			case at < 0:
 				t.Errorf("cmd/%s logs %s (%s), and docs/%s does not declare it for %s", executable, event, strings.Join(event.wheres, ", "), signalContract, executable)
-			case !declared[at].same(event):
+			case !declared[at].Same(event.Event):
 				t.Errorf("cmd/%s logs %s (%s), and docs/%s declares it as %s", executable, event, strings.Join(event.wheres, ", "), signalContract, declared[at])
 			}
 		}
 		for index, event := range declared {
-			if slices.ContainsFunc(declared[:index], func(earlier loggedEvent) bool { return earlier.name == event.name }) {
-				t.Errorf("docs/%s declares %s twice for %s", signalContract, event.name, executable)
+			if slices.ContainsFunc(declared[:index], func(earlier signals.Event) bool { return earlier.Name == event.Name }) {
+				t.Errorf("docs/%s declares %s twice for %s", signalContract, event.Name, executable)
 			}
-			if _, written := logged[event.name]; !written {
+			if _, written := logged[event.Name]; !written {
 				t.Errorf("docs/%s declares %s for %s, and cmd/%s logs no such event", signalContract, event, executable, executable)
 			}
 		}
 	}
-	for anchor, events := range document.setLogs {
-		if len(events) > 0 && !slices.ContainsFunc(slices.Collect(maps.Values(document.services)), func(service *documentedService) bool { return slices.Contains(service.carries, anchor) }) {
+	for anchor, events := range document.SetLogs {
+		if len(events) > 0 && !slices.ContainsFunc(slices.Collect(maps.Values(document.Services)), func(service *signals.Service) bool { return slices.Contains(service.Carries, anchor) }) {
 			t.Errorf("docs/%s declares the log lines of #%s, and no service carries them", signalContract, anchor)
 		}
 	}
@@ -489,20 +420,20 @@ func TestEveryLogLineIsWrittenWhereAProcessCanBeSeenToWriteIt(t *testing.T) {
 
 func TestEveryFieldALineCarriesBesideItsOwnIsDeclared(t *testing.T) {
 	source := readInstrumentedSource(t)
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 
 	for _, field := range handlerFields {
-		if document.fields[field] == "" {
+		if document.Fields[field] == "" {
 			t.Errorf("the handler writes %s on every line, and docs/%s does not say so", field, signalContract)
 		}
 	}
 	for _, field := range slices.Sorted(maps.Keys(source.carried)) {
-		if document.fields[field] == "" {
+		if document.Fields[field] == "" {
 			t.Errorf("%s gives a logger %s, and docs/%s does not say which lines carry it", strings.Join(source.carried[field], ", "), field, signalContract)
 		}
 	}
 	carried := slices.Concat(handlerFields, slices.Collect(maps.Keys(source.carried)))
-	for _, field := range slices.Sorted(maps.Keys(document.fields)) {
+	for _, field := range slices.Sorted(maps.Keys(document.Fields)) {
 		if !slices.Contains(carried, field) {
 			t.Errorf("docs/%s says which lines carry %s, and no logger is given it", signalContract, field)
 		}

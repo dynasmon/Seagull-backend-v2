@@ -841,6 +841,7 @@ logged as `alert_key_part_unspoken`, and every one is counted in
 | `SEAGULL_ALERT_STORE_USER` | `seagull` | |
 | `SEAGULL_ALERT_STORE_PASSWORD` | empty | read from `..._FILE` in a deployment |
 | `SEAGULL_ALERT_STORE_SSLMODE` | `verify-full` | certificate and hostname verification; development Compose explicitly sets `disable` |
+| `SEAGULL_ALERT_STORE_TLS_CA` | unset | authority the store must chain to; the system pool when unset |
 | `SEAGULL_ALERT_STORE_MAX_CONNECTIONS` | `8` | connections one process will hold |
 | `SEAGULL_ALERT_STORE_TIMEOUT` | `30s` | budget for one statement |
 | `SEAGULL_ALERT_STORE_CONNECT_TIMEOUT` | `10s` | budget to dial |

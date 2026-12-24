@@ -10,8 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/dynasmon/Seagull-backend-v2/internal/platform/config"
+	"github.com/dynasmon/Seagull-backend-v2/internal/platform/service"
 )
 
 const githubActions = 15368
@@ -300,6 +304,32 @@ func TestEveryProcessOfTheStackComesBackAfterTheHostRestarts(t *testing.T) {
 		if service.Restart != wanted {
 			t.Errorf("%s restarts %q, and it has to restart %q", name, service.Restart, wanted)
 		}
+	}
+}
+
+func TestEveryProcessIsGivenLongerToStopThanItGivesItsWork(t *testing.T) {
+	var compose struct {
+		Services map[string]struct {
+			Build           any    `yaml:"build"`
+			StopGracePeriod string `yaml:"stop_grace_period"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(read(t, "deploy", "compose.yaml"), &compose); err != nil {
+		t.Fatalf("compose.yaml: %v", err)
+	}
+	given := service.LoadConfig("any", config.New(func(string) (string, bool) { return "", false })).ShutdownTimeout
+	built := 0
+	for name, declared := range compose.Services {
+		if declared.Build == nil {
+			continue
+		}
+		built++
+		if grace, err := time.ParseDuration(declared.StopGracePeriod); err != nil || grace <= given {
+			t.Errorf("%s gives the work in its hands %s to end, and Docker kills it after a stop_grace_period of %q, or ten seconds when it names none", name, given, declared.StopGracePeriod)
+		}
+	}
+	if built < 10 {
+		t.Fatalf("compose.yaml builds %d images, fewer than the platform runs", built)
 	}
 }
 

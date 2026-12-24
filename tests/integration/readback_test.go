@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -183,5 +184,85 @@ func TestRecordsReadBackAreNeitherTimedNorCountedAsLag(t *testing.T) {
 	if count := scraped(t, registry, timed); count != readBackWritten-readBackDecided {
 		t.Errorf("%v records were timed, want the %d past where the group was and none of the %d read back",
 			count, readBackWritten-readBackDecided, readBackDecided-readBackStart)
+	}
+}
+
+// The first reader is kept inside the rebuild for longer than a heartbeat after
+// the second one joins, so the group has moved on by the time it asks where its
+// window starts.
+func TestAReaderWhoseGroupMovesOnWhileItRebuildsGoesOnReading(t *testing.T) {
+	held := decided(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	rebuilding, joining := make(chan struct{}), make(chan struct{})
+	var interrupted sync.Once
+	delivered := make(chan int64, 2*readBackWritten)
+	ended := make(chan error, 2)
+	reading := func(recovery broker.Recovery) *broker.Consumer {
+		reader, err := broker.NewConsumer(broker.ConsumerConfig{
+			Brokers:      held.addresses,
+			Topic:        held.topic,
+			Group:        held.group,
+			ClientID:     "integration-test",
+			MaxRecords:   50,
+			FetchMaxWait: 200 * time.Millisecond,
+			Metrics:      broker.NewConsumerMetrics(metrics.New("integration")),
+			Recovery:     recovery,
+			Logger:       slog.New(slog.DiscardHandler),
+		})
+		if err != nil {
+			t.Fatalf("build a reader: %v", err)
+		}
+		go func() {
+			ended <- reader.Consume(ctx, func(_ context.Context, records []broker.Record) error {
+				for _, record := range records {
+					delivered <- record.Offset
+				}
+				return nil
+			})
+		}()
+		return reader
+	}
+
+	first := reading(func(int32) (time.Duration, error) {
+		interrupted.Do(func() {
+			close(rebuilding)
+			<-joining
+			time.Sleep(5 * time.Second)
+		})
+		return readBackRecovery, nil
+	})
+	defer first.Close()
+	select {
+	case <-rebuilding:
+	case <-ctx.Done():
+		t.Fatal("the first reader was never given its partitions")
+	}
+	second := reading(func(int32) (time.Duration, error) { return readBackRecovery, nil })
+	defer second.Close()
+	close(joining)
+
+	read := map[int64]bool{}
+	for !read[readBackWritten-1] {
+		select {
+		case offset := <-delivered:
+			read[offset] = true
+		case err := <-ended:
+			t.Fatalf("a reader ended when its group moved on during a rebuild: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("the readers delivered %d records and never the last one written", len(read))
+		}
+	}
+	for offset := int64(readBackStart); offset < readBackWritten; offset++ {
+		if !read[offset] {
+			t.Errorf("no reader was delivered offset %d, which the window to rebuild or the undecided records held", offset)
+		}
+	}
+	cancel()
+	for range 2 {
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Errorf("a reader ended with %v, want it stopped by the test", err)
+		}
 	}
 }

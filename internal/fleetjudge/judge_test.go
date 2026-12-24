@@ -140,6 +140,7 @@ type harness struct {
 	stop       context.CancelFunc
 	done       chan error
 	maxAgents  int
+	leaving    time.Duration
 }
 
 func encoded(t *testing.T, key string, message proto.Message) fleetjudge.Record {
@@ -171,7 +172,7 @@ func newHarness(t *testing.T) *harness {
 	return &harness{
 		t: t, clock: &clock{at: start},
 		status: &statusLog{memLog: newLog()}, admissions: newLog(), beacons: newLog(), findings: newLog(), refusals: newLog(),
-		published: &published{}, exported: metrics.New("fleet-judge-test"), maxAgents: 100,
+		published: &published{}, exported: metrics.New("fleet-judge-test"), maxAgents: 100, leaving: 10 * time.Second,
 	}
 }
 
@@ -180,7 +181,7 @@ func (h *harness) run() {
 	judge, err := fleetjudge.New(fleetjudge.Options{
 		Status: h.status, Admissions: h.admissions, Beacons: h.beacons, Findings: h.findings, Refusals: h.refusals, Decisions: h.published,
 		Metrics: fleetjudge.NewMetrics(h.exported), Logger: slog.New(slog.DiscardHandler),
-		Every: time.Minute, StaleAfter: 2 * time.Minute, MaxAgents: h.maxAgents, Again: 24 * time.Hour, Now: h.clock.now,
+		Every: time.Minute, StaleAfter: 2 * time.Minute, MaxAgents: h.maxAgents, Again: 24 * time.Hour, Leaving: h.leaving, Now: h.clock.now,
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -449,6 +450,35 @@ func TestADecisionTheBackboneDidNotTakeIsPublishedAgainAtTheNextSweep(t *testing
 	}
 }
 
+func TestWhatTheBackboneDidNotTakeWhenTheJudgeIsStoppedIsPublishedAgainUntilItMustLeave(t *testing.T) {
+	for name, stopped := range map[string]struct {
+		refused   int
+		leaving   time.Duration
+		published int
+	}{
+		"the backbone answers again in time": {refused: 3, leaving: 10 * time.Second, published: 1},
+		"the backbone never answers":         {refused: 1_000, leaving: time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := silentAgent(t)
+			h.published.fail, h.leaving = stopped.refused, stopped.leaving
+			h.run()
+			h.at(time.Minute)
+			h.at(6*time.Minute + time.Second)
+			told := time.Now()
+			h.stop()
+			err := <-h.done
+			h.done <- err
+			if took := time.Since(told); err != nil || took > stopped.leaving+time.Second {
+				t.Errorf("told to leave within %s, the judge left after %s with %v", stopped.leaving, took, err)
+			}
+			if got := h.published.all(); len(got) != stopped.published {
+				t.Errorf("before it left, the backbone took %d decisions, want %d", len(got), stopped.published)
+			}
+		})
+	}
+}
+
 func TestAnAgentThatSaidItWasStoppingIsSilentTooAndTheFindingSaysSo(t *testing.T) {
 	h := newHarness(t)
 	h.admissions.replay = []fleetjudge.Record{admitted(t, "web-01", agentv1.State_STATE_ACTIVE, start.Add(-time.Hour))}
@@ -480,9 +510,12 @@ func TestAJudgeHoldingMoreAgentsThanItsCeilingJudgesNoSilence(t *testing.T) {
 
 func TestAJudgeNeedsWhatItReadsAndSaneBounds(t *testing.T) {
 	base := fleetjudge.Options{
-		Status: &statusLog{memLog: newLog()}, Admissions: newLog(), Beacons: newLog(), Findings: newLog(), Decisions: &published{},
+		Status: &statusLog{memLog: newLog()}, Admissions: newLog(), Beacons: newLog(), Findings: newLog(), Refusals: newLog(), Decisions: &published{},
 		Metrics: fleetjudge.NewMetrics(metrics.New("fleet-judge-options")), Logger: slog.New(slog.DiscardHandler),
-		Every: time.Second, StaleAfter: 2 * time.Second, MaxAgents: 1, Again: time.Hour,
+		Every: time.Second, StaleAfter: 2 * time.Second, MaxAgents: 1, Again: time.Hour, Leaving: time.Second,
+	}
+	if _, err := fleetjudge.New(base); err != nil {
+		t.Fatalf("a judge given everything was refused: %v", err)
 	}
 	for name, change := range map[string]func(*fleetjudge.Options){
 		"no status log":         func(o *fleetjudge.Options) { o.Status = nil },
@@ -490,6 +523,7 @@ func TestAJudgeNeedsWhatItReadsAndSaneBounds(t *testing.T) {
 		"a stale bound too low": func(o *fleetjudge.Options) { o.StaleAfter = time.Second },
 		"no agent held":         func(o *fleetjudge.Options) { o.MaxAgents = 0 },
 		"deciding too often":    func(o *fleetjudge.Options) { o.Again = time.Millisecond },
+		"no time to leave":      func(o *fleetjudge.Options) { o.Leaving = 0 },
 	} {
 		options := base
 		change(&options)

@@ -21,6 +21,8 @@ import (
 	platformv1 "github.com/dynasmon/Seagull-contracts/gen/go/seagull/platform/v1"
 )
 
+const leavingPause = 500 * time.Millisecond
+
 type Options struct {
 	Status     StatusLog
 	Admissions Log
@@ -34,6 +36,7 @@ type Options struct {
 	StaleAfter time.Duration
 	MaxAgents  int
 	Again      time.Duration
+	Leaving    time.Duration
 	Now        func() time.Time
 }
 
@@ -64,6 +67,7 @@ type Judge struct {
 	staleAfter time.Duration
 	maxAgents  int
 	again      time.Duration
+	leaving    time.Duration
 	now        func() time.Time
 
 	mu        sync.Mutex
@@ -93,6 +97,8 @@ func New(options Options) (*Judge, error) {
 		return nil, errors.New("a fleet judge holds a bounded number of agents")
 	case options.Again < options.Every:
 		return nil, errors.New("a fleet judge decides an open finding again no more often than it sweeps")
+	case options.Leaving <= 0:
+		return nil, errors.New("a fleet judge told to stop publishes what it decided first, and was given no time to")
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -100,7 +106,7 @@ func New(options Options) (*Judge, error) {
 	return &Judge{
 		status: options.Status, admissions: options.Admissions, beacons: options.Beacons, findings: options.Findings, refusals: options.Refusals,
 		decisions: options.Decisions, metrics: options.Metrics, logger: options.Logger,
-		every: options.Every, staleAfter: options.StaleAfter, maxAgents: options.MaxAgents, again: options.Again, now: options.Now,
+		every: options.Every, staleAfter: options.StaleAfter, maxAgents: options.MaxAgents, again: options.Again, leaving: options.Leaving, now: options.Now,
 		agents: map[string]*held{}, admitted: map[string]admission{}, recalled: map[string]*agentv1.Finding{}, refusing: map[string]*refusing{},
 		gateways: listening.NewGateways(), pending: map[string]*agentv1.Finding{},
 	}, nil
@@ -166,8 +172,24 @@ func (j *Judge) Run(ctx context.Context) error {
 	}
 	stop()
 	group.Wait()
-	j.publish(context.WithoutCancel(ctx))
+	j.leave(context.WithoutCancel(ctx))
 	return err
+}
+
+// A copy or a shared identity is opened by a live report and never by one read
+// back, so a decision dropped here is made again only if the agent reports so
+// again: what is left is published until the backbone takes it or the judge
+// must go.
+func (j *Judge) leave(ctx context.Context) {
+	leaving, cancel := context.WithTimeout(ctx, j.leaving)
+	defer cancel()
+	for !j.publish(leaving) {
+		select {
+		case <-leaving.Done():
+			return
+		case <-time.After(leavingPause):
+		}
+	}
 }
 
 // Sweep confirms whether the platform is listening, decides every silence that
@@ -211,7 +233,7 @@ func (j *Judge) Sweep(ctx context.Context) {
 	j.publish(ctx)
 }
 
-func (j *Judge) publish(ctx context.Context) {
+func (j *Judge) publish(ctx context.Context) bool {
 	j.mu.Lock()
 	batch := slices.SortedFunc(maps.Values(j.pending), func(a, b *agentv1.Finding) int {
 		return cmp.Or(a.GetDecidedAt().AsTime().Compare(b.GetDecidedAt().AsTime()), cmp.Compare(a.GetFindingId(), b.GetFindingId()))
@@ -219,7 +241,7 @@ func (j *Judge) publish(ctx context.Context) {
 	clear(j.pending)
 	j.mu.Unlock()
 	if len(batch) == 0 {
-		return
+		return true
 	}
 
 	within, cancel := context.WithTimeout(ctx, j.every)
@@ -235,7 +257,7 @@ func (j *Judge) publish(ctx context.Context) {
 		j.mu.Unlock()
 		j.metrics.unpublished.Set(float64(left))
 		j.logger.Warn("agent_findings_unpublished", slog.Int("decisions", left), slog.String("error", err.Error()))
-		return
+		return false
 	}
 	j.metrics.unpublished.Set(0)
 	j.metrics.decided(batch)
@@ -247,6 +269,7 @@ func (j *Judge) publish(ctx context.Context) {
 			slog.String("finding_id", decided.GetFindingId()),
 		)
 	}
+	return true
 }
 
 func (j *Judge) observe(listens, current bool, serving int, behind int64, err error) {

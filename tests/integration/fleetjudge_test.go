@@ -150,7 +150,7 @@ func (j *judged) start() {
 		Status: wholeLog{j.logs["status"]}, Admissions: wholeLog{j.logs["agents"]}, Beacons: wholeLog{j.logs["gateways"]},
 		Findings: wholeLog{j.logs["findings"]}, Refusals: wholeLog{j.logs["refusals"]}, Decisions: decisions, Metrics: fleetjudge.NewMetrics(j.exported),
 		Logger: slog.New(slog.DiscardHandler), Every: time.Minute, StaleAfter: 2 * time.Minute, MaxAgents: 1_000,
-		Again: 24 * time.Hour, Now: j.clock.now,
+		Again: 24 * time.Hour, Leaving: 10 * time.Second, Now: j.clock.now,
 	})
 	if err != nil {
 		j.t.Fatal(err)

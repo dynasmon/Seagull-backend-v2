@@ -98,6 +98,7 @@ func judge(ctx context.Context) error {
 		StaleAfter: settings.staleAfter,
 		MaxAgents:  settings.maxAgents,
 		Again:      again,
+		Leaving:    platform.ShutdownTimeout() * 3 / 4,
 	})
 	if err != nil {
 		return err

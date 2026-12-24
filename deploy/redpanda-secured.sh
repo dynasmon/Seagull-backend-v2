@@ -27,6 +27,7 @@ done
 cat > /etc/redpanda/.bootstrap.yaml << YAML
 superusers: [backbone-migrator]
 kafka_enable_authorization: true
+write_caching_default: "false"
 YAML
 cat > /etc/redpanda/redpanda.yaml << YAML
 redpanda:

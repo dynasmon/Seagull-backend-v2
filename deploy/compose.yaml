@@ -52,13 +52,16 @@ x-alertstore: &alertstore
 
 # The development certificates are owned by whoever ran `make dev-pki`, and the
 # private keys stay owner-readable. `make up` passes that identity through so a
-# bind mount works without loosening the permissions on a key.
+# bind mount works without loosening the permissions on a key. Docker would kill
+# a container ten seconds after asking it to stop, and a process gives the work
+# in its hands twenty (SEAGULL_SHUTDOWN_TIMEOUT).
 x-hardening: &hardening
   read_only: true
   user: "${SEAGULL_RUNTIME_USER:-65532:65532}"
   cap_drop: [ALL]
   security_opt:
     - no-new-privileges:true
+  stop_grace_period: 30s
 
 x-logging: &logging
   driver: json-file

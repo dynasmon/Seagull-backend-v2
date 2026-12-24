@@ -20,12 +20,17 @@ var (
 	declaredService = regexp.MustCompile(`serviceName\s*=\s*"([^"]+)"`)
 )
 
-func TestEveryComponentThatReachesTheBackboneIsGrantedAsItself(t *testing.T) {
+func componentsBuilt(t *testing.T) []string {
+	t.Helper()
 	built := builtComponents.FindSubmatch(read(t, "Makefile"))
 	if built == nil {
 		t.Fatal("the Makefile declares no COMPONENTS")
 	}
-	components := strings.Fields(string(built[1]))
+	return strings.Fields(string(built[1]))
+}
+
+func TestEveryComponentThatReachesTheBackboneIsGrantedAsItself(t *testing.T) {
+	components := componentsBuilt(t)
 
 	reaching := map[string]bool{}
 	for _, listed := range packages(t) {

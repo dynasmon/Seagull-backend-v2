@@ -35,6 +35,7 @@ type Config struct {
 	User        string
 	Password    config.Secret
 	SSLMode     string
+	CAFile      string
 	MaxConns    int
 	Timeout     time.Duration
 	ConnTimeout time.Duration
@@ -48,6 +49,7 @@ func LoadConfig(prefix string, parser *config.Parser) Config {
 		Password: parser.Secret(prefix + "_PASSWORD"),
 		SSLMode: parser.Enum(prefix+"_SSLMODE", "verify-full",
 			"disable", "allow", "prefer", "require", "verify-ca", "verify-full"),
+		CAFile:      parser.FilePath(prefix+"_TLS_CA", ""),
 		MaxConns:    parser.Int(prefix+"_MAX_CONNECTIONS", 8, 1, 256),
 		Timeout:     parser.Duration(prefix+"_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute),
 		ConnTimeout: parser.Duration(prefix+"_CONNECT_TIMEOUT", 10*time.Second, time.Second, time.Minute),
@@ -62,6 +64,8 @@ func (c Config) Validate() error {
 		return errors.New("the control store needs a database")
 	case c.User == "":
 		return errors.New("the control store needs a user")
+	case c.SSLMode == "disable" && c.CAFile != "":
+		return errors.New("control store tls material was given and tls is off")
 	}
 	return nil
 }
@@ -72,6 +76,9 @@ func (c Config) Validate() error {
 func (c Config) dsn() string {
 	settings := url.Values{}
 	settings.Set("sslmode", c.SSLMode)
+	if c.CAFile != "" {
+		settings.Set("sslrootcert", c.CAFile)
+	}
 	settings.Set("connect_timeout", strconv.Itoa(int(c.ConnTimeout.Seconds())))
 	settings.Set("application_name", "seagull/"+buildinfo.Read().Version)
 

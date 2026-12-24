@@ -15,6 +15,7 @@ func environment(t *testing.T, set map[string]string) *config.Parser {
 	values := map[string]string{
 		"SEAGULL_BACKBONE_BROKERS":        "127.0.0.1:9092",
 		"SEAGULL_BACKBONE_SASL_MECHANISM": "none",
+		"SEAGULL_BACKBONE_DURABILITY":     "development",
 		"SEAGULL_DETECTION_RULES":         t.TempDir(),
 	}
 	for key, value := range set {

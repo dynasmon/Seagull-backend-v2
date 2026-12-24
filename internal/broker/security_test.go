@@ -15,18 +15,8 @@ func authenticated(user, password string) Security {
 }
 
 func TestTheBackboneUsesTLSByDefault(t *testing.T) {
-	parser := config.New(func(key string) (string, bool) {
-		if key == "SEAGULL_BACKBONE_SASL_MECHANISM" {
-			return MechanismNone, true
-		}
-		return "", false
-	})
+	loaded := loadedSecurity(t, map[string]string{"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismNone, "SEAGULL_BACKBONE_DURABILITY": Development.String()})
 
-	loaded := LoadSecurity(parser, "event-writer")
-
-	if err := parser.Err(); err != nil {
-		t.Fatal(err)
-	}
 	if !loaded.TLS {
 		t.Fatal("the backbone defaulted to plaintext")
 	}
@@ -141,14 +131,19 @@ func TestTheMechanismsOnOfferAreTheOnesTheParserAdmits(t *testing.T) {
 	}
 }
 
-func loadedSecurity(t *testing.T, environment map[string]string) Security {
-	t.Helper()
+func readSecurity(environment map[string]string) (Security, error) {
 	parser := config.New(func(key string) (string, bool) {
 		value, given := environment[key]
 		return value, given
 	})
 	held := LoadSecurity(parser, "event-writer")
-	if err := parser.Err(); err != nil {
+	return held, parser.Err()
+}
+
+func loadedSecurity(t *testing.T, environment map[string]string) Security {
+	t.Helper()
+	held, err := readSecurity(environment)
+	if err != nil {
 		t.Fatalf("load the backbone security: %v", err)
 	}
 	return held
@@ -167,21 +162,41 @@ func TestAProductionBackboneIsReachedOverTLSByProcessesThatEachAuthenticate(t *t
 		"encrypted and anonymous":          {"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismNone},
 		"a client certificate and no sasl": {"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismNone, "SEAGULL_BACKBONE_TLS_CERT": certificate, "SEAGULL_BACKBONE_TLS_KEY": key},
 	} {
-		err := loadedSecurity(t, environment).Validate()
+		_, err := readSecurity(environment)
 		switch {
 		case err == nil:
-			t.Errorf("%s was admitted for a production backbone", name)
-		case environment["SEAGULL_BACKBONE_TLS"] == "false" && !strings.Contains(err.Error(), "SEAGULL_BACKBONE_TLS"):
+			t.Errorf("%s was read as a production backbone", name)
+		case environment["SEAGULL_BACKBONE_TLS"] == "false" && !strings.Contains(err.Error(), "SEAGULL_BACKBONE_TLS=false"):
 			t.Errorf("%s was refused without naming the setting that turned tls off: %v", name, err)
 		}
 		environment["SEAGULL_BACKBONE_DURABILITY"] = Development.String()
-		if err := loadedSecurity(t, environment).Validate(); err != nil {
+		if _, err := readSecurity(environment); err != nil {
 			t.Errorf("%s was refused for a declared development backbone: %v", name, err)
 		}
 	}
-	secured := loadedSecurity(t, map[string]string{"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismScramSHA512, "SEAGULL_BACKBONE_SASL_PASSWORD": "hunter2"})
-	if err := secured.Validate(); err != nil {
+	if _, err := readSecurity(map[string]string{"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismScramSHA512, "SEAGULL_BACKBONE_SASL_PASSWORD": "hunter2"}); err != nil {
 		t.Errorf("an encrypted backbone every process authenticates to was refused: %v", err)
+	}
+}
+
+// A process that learns its backbone is refused only when it opens a client has
+// already gone to its store, and reports whichever of the two is down.
+func TestSettingsThatContradictEachOtherAreRefusedWithTheRestOfTheConfiguration(t *testing.T) {
+	for name, environment := range map[string]map[string]string{
+		"a password in the clear": {"SEAGULL_BACKBONE_TLS": "false", "SEAGULL_BACKBONE_SASL_MECHANISM": MechanismScramSHA256, "SEAGULL_BACKBONE_SASL_PASSWORD": "hunter2"},
+		"no password":             {"SEAGULL_BACKBONE_SASL_MECHANISM": MechanismScramSHA256},
+		"an unknown mechanism":    {"SEAGULL_BACKBONE_SASL_MECHANISM": "plain", "SEAGULL_BACKBONE_SASL_PASSWORD": "hunter2"},
+	} {
+		_, err := readSecurity(environment)
+		if err == nil {
+			t.Errorf("%s was read as a backbone", name)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s was refused by repeating the password: %v", name, err)
+		}
+	}
+	_, err := readSecurity(nil)
+	if err == nil || strings.Count(err.Error(), "SEAGULL_") != 1 {
+		t.Errorf("with no mechanism named the refusal was %v, want the missing setting alone", err)
 	}
 }
 

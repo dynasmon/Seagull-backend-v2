@@ -805,7 +805,7 @@ Logs:
 | `fleet_judge_listening` | info | `serving_gateways` | The judge reads the end of the status log while a gateway admits, so it judges silence again. |
 | `fleet_judge_not_listening` | warn | `reason`, `behind` | The judge stopped judging silence: no gateway admits (`no_gateway_admits`), the fleet is past its ceiling (`over_capacity`), or it cannot read the status log (`status_unreadable`) or is `behind` it (`status_behind`). |
 | `agent_finding_decided` | info | `agent_id`, `kind`, `state`, `finding_id` | The backbone took a decision about an agent: the kind of finding and where it stands. |
-| `agent_findings_unpublished` | warn | `decisions`, `error` | The backbone did not take the judge's decisions; they wait and are published again at the next sweep. |
+| `agent_findings_unpublished` | warn | `decisions`, `error` | The backbone did not take the judge's decisions; they wait and are published again at the next sweep, or, once the judge is stopping, until three quarters of `SEAGULL_SHUTDOWN_TIMEOUT` have passed. |
 
 ### agent-finding-writer
 

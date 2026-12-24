@@ -12,7 +12,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-var makesImages = regexp.MustCompile(`(?m)^\s*make (?:-C \S+ )?images\b`)
+var (
+	makesImages  = regexp.MustCompile(`(?m)^\s*make (?:-C \S+ )?images\b`)
+	checksImages = regexp.MustCompile(`(?m)^\s*make test-images\b`)
+)
 
 func (w workflow) after(job, before string) bool {
 	for _, needed := range w.Jobs[job].Needs {
@@ -129,29 +132,65 @@ func TestAJobThatPublishesRunsNothingOfTheRepository(t *testing.T) {
 	}
 }
 
-func TestAJobThatTakesTheBuiltImagesHoldsThemToWhatBothBuildersListed(t *testing.T) {
-	var release struct {
-		Jobs map[string]yaml.Node `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(read(t, ".github", "workflows", "release.yml"), &release); err != nil {
-		t.Fatal(err)
-	}
-	takers := 0
-	for name, job := range release.Jobs {
-		written, err := yaml.Marshal(&job)
-		if err != nil {
+func TestAJobThatTakesTheBuiltImagesHoldsThemToWhatTheirBuildersListed(t *testing.T) {
+	for file, listed := range map[string]string{"release.yml": "needs.images.outputs.images", "images.yml": "needs.build.outputs.images"} {
+		var parsed struct {
+			Jobs map[string]yaml.Node `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(read(t, ".github", "workflows", file), &parsed); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(written), "actions/download-artifact@") {
-			continue
+		takers := 0
+		for name, job := range parsed.Jobs {
+			written, err := yaml.Marshal(&job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(written), "actions/download-artifact@") {
+				continue
+			}
+			takers++
+			if !strings.Contains(string(written), listed) {
+				t.Errorf("%s of %s takes the built images as any job of the run could have left them", name, file)
+			}
 		}
-		takers++
-		if !strings.Contains(string(written), "needs.images.outputs.images") {
-			t.Errorf("%s takes the built images as any job of the run could have left them", name)
+		if takers == 0 {
+			t.Errorf("no job of %s takes the built images, so this rule holds nothing", file)
 		}
 	}
-	if takers == 0 {
-		t.Error("no job of release.yml takes the built images, so this rule holds nothing")
+}
+
+func TestEveryImageIsHeldToTheChecklistBeforeItIsPublishedAndEveryDay(t *testing.T) {
+	declared := workflows(t)
+	checked := false
+	for _, job := range declared["images.yml"].Jobs {
+		checked = checked || job.runs(checksImages)
+	}
+	if !checked {
+		t.Error("no job of images.yml runs the images it built")
+	}
+	for _, file := range []string{"release.yml", "scheduled.yml"} {
+		called := false
+		for _, job := range declared[file].Jobs {
+			called = called || job.Uses == "./.github/workflows/images.yml"
+		}
+		if !called {
+			t.Errorf("%s does not run images.yml", file)
+		}
+	}
+}
+
+func TestTheChecklistRunsEveryComponent(t *testing.T) {
+	var compose struct {
+		Services map[string]yaml.Node `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(read(t, "deploy", "compose.images.yaml"), &compose); err != nil {
+		t.Fatal(err)
+	}
+	for _, component := range componentsBuilt(t) {
+		if _, runs := compose.Services[component]; !runs {
+			t.Errorf("deploy/compose.images.yaml does not say how %s runs in production", component)
+		}
 	}
 }
 
@@ -186,11 +225,7 @@ func TestTheBuildersOfTheImagesRestoreNoCache(t *testing.T) {
 }
 
 func TestEveryCommandIsReleasedAsAnImage(t *testing.T) {
-	built := builtComponents.FindSubmatch(read(t, "Makefile"))
-	if built == nil {
-		t.Fatal("the Makefile declares no COMPONENTS")
-	}
-	components := strings.Fields(string(built[1]))
+	components := componentsBuilt(t)
 	slices.Sort(components)
 	entries, err := os.ReadDir(filepath.Join(moduleRoot(t), "cmd"))
 	if err != nil {

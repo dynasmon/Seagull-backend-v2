@@ -31,12 +31,7 @@ func storeGranted() map[string]bool {
 }
 
 func TestEveryComponentThatReachesTheStoreIsGrantedAsItself(t *testing.T) {
-	makefile := read(t, "Makefile")
-	built := builtComponents.FindSubmatch(makefile)
-	if built == nil {
-		t.Fatal("the Makefile declares no COMPONENTS")
-	}
-	components := strings.Fields(string(built[1]))
+	components := componentsBuilt(t)
 
 	reaching := map[string]bool{}
 	for _, listed := range packages(t) {
@@ -66,7 +61,7 @@ func TestEveryComponentThatReachesTheStoreIsGrantedAsItself(t *testing.T) {
 		}
 	}
 
-	listed := storeComponents.FindSubmatch(makefile)
+	listed := storeComponents.FindSubmatch(read(t, "Makefile"))
 	if listed == nil {
 		t.Fatal("the Makefile declares no STORE_COMPONENTS, so make up makes no store password")
 	}

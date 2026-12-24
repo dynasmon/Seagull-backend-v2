@@ -166,7 +166,7 @@ jobs:
 
           Two builders built commit $GITHUB_SHA into these same images, and make images VERSION=$GITHUB_REF_NAME at $GITHUB_REF_NAME writes them again.
 
-          Before they were published, that commit passed every job main requires, and no image held a fixable high or critical vulnerability known that day.
+          Before they were published, that commit passed every job main requires, every image passed the checklist that make test-images runs on it, and none held a fixable high or critical vulnerability known that day.
           EOF
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \

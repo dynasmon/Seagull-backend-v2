@@ -31,7 +31,9 @@ type Recovery func(held int32) (time.Duration, error)
 // group keeps the position it held until the read back passes it: the client
 // treats a position moved here as no commit at all and would commit wherever the
 // read back had reached, so a reader stopped there would be put back one more
-// window at its next assignment, and its metrics would time what it re-read.
+// window at its next assignment, and its metrics would time what it re-read. A
+// group that moves on meanwhile ends the context asked under: that is not the
+// backbone refusing, and whoever is given the partitions next rebuilds them.
 func (c *Consumer) rebuild(ctx context.Context, offsets map[string]map[int32]kgo.Offset) (map[string]map[int32]kgo.Offset, error) {
 	if c.recovery == nil {
 		return offsets, nil
@@ -49,6 +51,8 @@ func (c *Consumer) rebuild(ctx context.Context, offsets map[string]map[int32]kgo
 	switch {
 	case err == nil:
 		return rebuilt, nil
+	case ctx.Err() != nil:
+		return nil, err
 	}
 	return nil, c.refuse(err)
 }

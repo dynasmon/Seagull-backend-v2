@@ -500,6 +500,37 @@ func TestAWindowNobodySaysTheStartOfStopsTheReader(t *testing.T) {
 	}
 }
 
+func TestAGroupThatMovesOnDuringARebuildDoesNotStopTheReader(t *testing.T) {
+	topic := timeline{times: map[int32][]time.Time{0: spaced(time.Now().Add(-3*time.Hour), 200, 10*time.Second)}}
+	for during, interrupted := range map[string]func(*Consumer, func() error){
+		"while it asks where the partition starts": func(consumer *Consumer, moveOn func() error) {
+			consumer.endOffsets = &electing{timeline: topic, starts: 1, unanswered: func() (kadm.ListedOffsets, error) { return nil, moveOn() }}
+		},
+		"while it reads the last record committed": func(consumer *Consumer, moveOn func() error) {
+			consumer.lastRecordTimes = func(context.Context, map[int32]int64) (map[int32]time.Time, error) { return nil, moveOn() }
+		},
+		"while it asks where the window starts": func(consumer *Consumer, moveOn func() error) {
+			consumer.endOffsets = &electing{timeline: topic, windows: 1, unanswered: func() (kadm.ListedOffsets, error) { return nil, moveOn() }}
+		},
+	} {
+		t.Run(during, func(t *testing.T) {
+			consumer, _, _ := behind(t, topic, 10*time.Minute)
+			session, end := context.WithCancel(t.Context())
+			interrupted(consumer, func() error {
+				end()
+				return session.Err()
+			})
+
+			if _, err := consumer.rebuild(session, committed(map[int32]int64{0: 120})); err == nil {
+				t.Error("a rebuild its group interrupted was handed back as done")
+			}
+			if err := consumer.refused(); err != nil {
+				t.Errorf("a group that moved its partitions while the reader rebuilt what they held stopped the reader: %v", err)
+			}
+		})
+	}
+}
+
 // Failing open here would start the reader with an empty window and no way to
 // know it, which is the silent false negative this whole path exists to remove.
 func TestABackboneThatWillNotSayWhereTheWindowStartsStopsTheReader(t *testing.T) {

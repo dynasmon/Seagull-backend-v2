@@ -40,6 +40,9 @@ func (p *Parser) Err() error {
 	return fmt.Errorf("invalid configuration: %w", errors.Join(joined...))
 }
 
+// Refuse reports what is wrong with settings that are each valid alone.
+func (p *Parser) Refuse(settings string, err error) { p.fail(settings, err) }
+
 func (p *Parser) fail(key string, err error) {
 	if _, exists := p.problems[key]; !exists {
 		p.problems[key] = err

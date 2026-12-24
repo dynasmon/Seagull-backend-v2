@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/dynasmon/Seagull-backend-v2/internal/platform/metrics"
@@ -62,9 +65,9 @@ func spaced(from time.Time, count int, apart time.Duration) []time.Time {
 	return times
 }
 
-func (l timeline) ListStartOffsets(context.Context, ...string) (kadm.ListedOffsets, error) {
-	starts := make(map[int32]int64, len(l.times))
-	for partition := range l.times {
+func (l timeline) ListStartOffsets(_ context.Context, _ string, partitions []int32) (kadm.ListedOffsets, error) {
+	starts := make(map[int32]int64, len(partitions))
+	for _, partition := range partitions {
 		starts[partition] = l.starts[partition]
 	}
 	return listed(starts), nil
@@ -388,24 +391,135 @@ func TestAnAssignmentTheReaderRefusesStopsItRatherThanRejoining(t *testing.T) {
 	}
 }
 
+type electing struct {
+	timeline
+	starts, windows int
+	unanswered      func() (kadm.ListedOffsets, error)
+}
+
+func (e *electing) ListStartOffsets(ctx context.Context, topic string, partitions []int32) (kadm.ListedOffsets, error) {
+	if e.starts > 0 {
+		e.starts--
+		return e.unanswered()
+	}
+	return e.timeline.ListStartOffsets(ctx, topic, partitions)
+}
+
+func (e *electing) ListOffsetsAfter(ctx context.Context, topic string, milliseconds map[int32]int64) (kadm.ListedOffsets, error) {
+	if e.windows > 0 {
+		e.windows--
+		return e.unanswered()
+	}
+	return e.timeline.ListOffsetsAfter(ctx, topic, milliseconds)
+}
+
+type leaderlessElsewhere struct {
+	timeline
+	partition int32
+}
+
+func (l leaderlessElsewhere) ListStartOffsets(ctx context.Context, topic string, partitions []int32) (kadm.ListedOffsets, error) {
+	answer, err := l.timeline.ListStartOffsets(ctx, topic, partitions)
+	if slices.Contains(partitions, l.partition) {
+		answer[stream][l.partition] = kadm.ListedOffset{Topic: stream, Partition: l.partition, Offset: -1, Err: kerr.LeaderNotAvailable}
+	}
+	return answer, err
+}
+
+func TestAWindowIsRebuiltWholeThoughItsPartitionIsBetweenTwoLeaders(t *testing.T) {
+	for how, unanswered := range leaderless(t) {
+		for asked, election := range map[string]electing{
+			"where the partition starts": {starts: 3},
+			"where its window starts":    {windows: 3},
+		} {
+			t.Run(asked+", "+how, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					topic := timeline{times: map[int32][]time.Time{
+						0: spaced(time.Now().Add(-3*time.Hour), 200, 10*time.Second),
+						1: spaced(time.Now().Add(-3*time.Hour), 60, 30*time.Second),
+					}}
+					consumer, _, _ := behind(t, topic, 10*time.Minute)
+					election.timeline, election.unanswered = topic, unanswered
+					consumer.endOffsets = &election
+
+					rebuilt, err := consumer.rebuild(t.Context(), committed(map[int32]int64{0: 120, 1: 40}))
+					if err != nil {
+						t.Fatalf("a reader given a partition without a leader for a moment ended: %v", err)
+					}
+					if err := consumer.refused(); err != nil {
+						t.Errorf("the reader was told to stop: %v", err)
+					}
+					if got := at(t, rebuilt, 0); got != 59 {
+						t.Errorf("partition 0 resumes at %d, want 59", got)
+					}
+					if got := at(t, rebuilt, 1); got != 19 {
+						t.Errorf("partition 1 resumes at %d with the ten minutes before it unread, want 19", got)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestAPartitionAnotherReaderHoldsWithoutALeaderDoesNotStopThisOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		topic := timeline{times: map[int32][]time.Time{0: spaced(time.Now().Add(-3*time.Hour), 200, 10*time.Second)}}
+		consumer, _, _ := behind(t, topic, 10*time.Minute)
+		consumer.endOffsets = leaderlessElsewhere{timeline: topic, partition: 1}
+
+		rebuilt, err := consumer.rebuild(t.Context(), committed(map[int32]int64{0: 120}))
+		if err != nil {
+			t.Fatalf("a partition this reader does not hold stopped its rebuild: %v", err)
+		}
+		if got := at(t, rebuilt, 0); got != 59 {
+			t.Errorf("partition 0 resumes at %d, want 59", got)
+		}
+	})
+}
+
+func TestAWindowNobodySaysTheStartOfStopsTheReader(t *testing.T) {
+	for how, answer := range map[string]kadm.ListedOffsets{
+		"answered with an error": {stream: {0: {Topic: stream, Partition: 0, Offset: -1, Err: kerr.NotLeaderForPartition}}},
+		"left out of the answer": {stream: {}},
+	} {
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				topic := timeline{times: map[int32][]time.Time{0: spaced(time.Now().Add(-3*time.Hour), 200, 10*time.Second)}}
+				consumer, _, _ := behind(t, topic, 10*time.Minute)
+				consumer.endOffsets = &electing{timeline: topic, windows: 1 << 20, unanswered: func() (kadm.ListedOffsets, error) { return answer, nil }}
+
+				_, err := consumer.rebuild(t.Context(), committed(map[int32]int64{0: 120}))
+				if err == nil || !strings.Contains(err.Error(), "partition 0 of "+stream) {
+					t.Fatalf("a window the backbone never said the start of ended the rebuild with %v, want the partition it is about", err)
+				}
+				if refusal := consumer.refused(); !errors.Is(refusal, err) {
+					t.Fatalf("the caller waiting on Consume was told %v, want %v", refusal, err)
+				}
+			})
+		})
+	}
+}
+
 // Failing open here would start the reader with an empty window and no way to
 // know it, which is the silent false negative this whole path exists to remove.
 func TestABackboneThatWillNotSayWhereTheWindowStartsStopsTheReader(t *testing.T) {
-	unavailable := errors.New("broker unavailable")
-	consumer := &Consumer{
-		topics:     []string{stream},
-		metrics:    NewConsumerMetrics(metrics.New("test")),
-		endOffsets: staticEndOffsets{err: unavailable},
-		recovery:   func(int32) (time.Duration, error) { return time.Hour, nil },
-		assigned:   map[string]map[int32]struct{}{stream: {0: {}}},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		unavailable := errors.New("broker unavailable")
+		consumer := &Consumer{
+			topics:     []string{stream},
+			metrics:    NewConsumerMetrics(metrics.New("test")),
+			endOffsets: staticEndOffsets{err: unavailable},
+			recovery:   func(int32) (time.Duration, error) { return time.Hour, nil },
+			assigned:   map[string]map[int32]struct{}{stream: {0: {}}},
+		}
 
-	if _, err := consumer.rebuild(context.Background(), committed(map[int32]int64{0: 800})); !errors.Is(err, unavailable) {
-		t.Fatalf("an unreadable backbone was treated as nothing to rebuild: %v", err)
-	}
-	if err := consumer.refused(); !errors.Is(err, unavailable) {
-		t.Fatalf("the refusal did not reach the caller waiting on Consume: %v", err)
-	}
+		if _, err := consumer.rebuild(t.Context(), committed(map[int32]int64{0: 800})); !errors.Is(err, unavailable) {
+			t.Fatalf("an unreadable backbone was treated as nothing to rebuild: %v", err)
+		}
+		if err := consumer.refused(); !errors.Is(err, unavailable) {
+			t.Fatalf("the refusal did not reach the caller waiting on Consume: %v", err)
+		}
+	})
 }
 
 func TestWhatTheReaderHoldsFollowsTheGroupMovingPartitionsAround(t *testing.T) {

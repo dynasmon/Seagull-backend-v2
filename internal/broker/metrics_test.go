@@ -303,7 +303,7 @@ type staticEndOffsets struct {
 	err     error
 }
 
-func (s staticEndOffsets) ListStartOffsets(context.Context, ...string) (kadm.ListedOffsets, error) {
+func (s staticEndOffsets) ListStartOffsets(context.Context, string, []int32) (kadm.ListedOffsets, error) {
 	return s.starts, s.err
 }
 

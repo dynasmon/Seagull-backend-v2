@@ -29,7 +29,7 @@ const (
 )
 
 type endOffsetReader interface {
-	ListStartOffsets(ctx context.Context, topics ...string) (kadm.ListedOffsets, error)
+	ListStartOffsets(ctx context.Context, topic string, partitions []int32) (kadm.ListedOffsets, error)
 	ListEndOffsets(ctx context.Context, topics ...string) (kadm.ListedOffsets, error)
 	ListOffsetsAfter(ctx context.Context, topic string, milliseconds map[int32]int64) (kadm.ListedOffsets, error)
 }

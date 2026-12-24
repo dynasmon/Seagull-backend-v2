@@ -11,6 +11,9 @@ import (
 const (
 	unansweredBudget = 30 * time.Second
 	unansweredPause  = 250 * time.Millisecond
+
+	// The time a listing is asked about for the first record a partition holds.
+	earliestHeld = -2
 )
 
 // A partition between two leaders is answered for by nobody, and franz-go asks
@@ -39,6 +42,14 @@ func listAgain(ctx context.Context, list func(context.Context) (kadm.ListedOffse
 		case <-time.After(pause):
 		}
 	}
+}
+
+func (l offsetLister) ListStartOffsets(ctx context.Context, topic string, partitions []int32) (kadm.ListedOffsets, error) {
+	starts := make(map[int32]int64, len(partitions))
+	for _, partition := range partitions {
+		starts[partition] = earliestHeld
+	}
+	return l.ListOffsetsAfter(ctx, topic, starts)
 }
 
 func unanswered(listed kadm.ListedOffsets) error {

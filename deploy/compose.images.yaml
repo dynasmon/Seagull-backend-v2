@@ -1,0 +1,366 @@
+# The platform on the images of a release, run as production runs it, for the
+# checklist each image is held to (`make test-images`): three brokers that hold a
+# record twice before they acknowledge it, stores that take a connection over TLS
+# alone, and a password of its own for every component. The suite makes the
+# certificates and the passwords, says in a file of its own which digest each
+# service runs, answers for the advisory feed from the host, so that it can hold
+# an answer back, and reaches the platform at the addresses it has on the networks
+# compose.yaml declares: no port is published, and no service gains a way out.
+
+x-backbone: &backbone
+  SEAGULL_BACKBONE_BROKERS: redpanda:9092,redpanda-1:9092,redpanda-2:9092
+  SEAGULL_BACKBONE_DURABILITY: production
+  SEAGULL_BACKBONE_REPLICAS: "3"
+  SEAGULL_BACKBONE_MIN_INSYNC_REPLICAS: "2"
+  SEAGULL_BACKBONE_TLS: "true"
+  SEAGULL_BACKBONE_TLS_CA: /run/trust/backbone.pem
+  SEAGULL_BACKBONE_SASL_MECHANISM: scram-sha-256
+  SEAGULL_BACKBONE_SASL_PASSWORD_FILE: /run/backbone/password
+
+x-alertstore: &alertstore
+  SEAGULL_ALERT_STORE_PASSWORD: ""
+  SEAGULL_ALERT_STORE_PASSWORD_FILE: /run/alert-store/password
+  SEAGULL_ALERT_STORE_SSLMODE: verify-full
+  SEAGULL_ALERT_STORE_TLS_CA: /run/trust/stores.pem
+
+x-broker: &broker
+  extends:
+    file: compose.yaml
+    service: redpanda
+  entrypoint: ["/bin/bash", "/seagull/redpanda-secured.sh"]
+  command: [--max-networking-io-control-blocks=1000, --unsafe-bypass-fsync=false]
+  volumes: !override
+    - ./redpanda-secured.sh:/seagull/redpanda-secured.sh:ro
+
+x-broker-environment: &broker-environment
+  SEAGULL_SECURED_SEEDS: redpanda redpanda-1 redpanda-2
+  SEAGULL_SECURED_MEMORY: 512M
+  RP_BOOTSTRAP_USER: backbone-migrator:${SEAGULL_IMAGES_BACKBONE_PASSWORD}:SCRAM-SHA-256
+
+configs:
+  # The ports that take a connection in the clear are gone, the one the image's
+  # own initialisation would make the database through included, so the server
+  # makes the database as it starts.
+  clickhouse-secured:
+    content: |
+      <clickhouse>
+        <http_port remove="remove"/>
+        <tcp_port remove="remove"/>
+        <mysql_port remove="remove"/>
+        <postgresql_port remove="remove"/>
+        <interserver_http_port remove="remove"/>
+        <https_port>8443</https_port>
+        <tcp_port_secure>9440</tcp_port_secure>
+        <openSSL>
+          <server>
+            <certificateFile>/etc/clickhouse-server/clickhouse.pem</certificateFile>
+            <privateKeyFile>/etc/clickhouse-server/clickhouse-key.pem</privateKeyFile>
+            <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+          </server>
+        </openSSL>
+        <startup_scripts>
+          <throw_on_error>true</throw_on_error>
+          <scripts>
+            <query>CREATE DATABASE IF NOT EXISTS seagull</query>
+          </scripts>
+        </startup_scripts>
+      </clickhouse>
+  postgres-secured:
+    content: |
+      local all all trust
+      hostssl all all all scram-sha-256
+
+services:
+  redpanda:
+    <<: *broker
+    environment:
+      <<: *broker-environment
+      SEAGULL_SECURED_NAME: redpanda
+      SEAGULL_SECURED_NODE_ID: "0"
+
+  redpanda-1:
+    <<: *broker
+    environment:
+      <<: *broker-environment
+      SEAGULL_SECURED_NAME: redpanda-1
+      SEAGULL_SECURED_NODE_ID: "1"
+
+  redpanda-2:
+    <<: *broker
+    environment:
+      <<: *broker-environment
+      SEAGULL_SECURED_NAME: redpanda-2
+      SEAGULL_SECURED_NODE_ID: "2"
+
+  # A store reads its key as its own user, and the suite's files belong to
+  # whoever runs it, so each store takes a copy before it starts.
+  clickhouse:
+    hostname: clickhouse
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - install -o clickhouse -g clickhouse -m 0400 -t /etc/clickhouse-server /run/stores/clickhouse.pem /run/stores/clickhouse-key.pem;
+        exec /entrypoint.sh
+    environment:
+      CLICKHOUSE_DB: ""
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_PASSWORD_FILE: /run/stores/clickhouse-password
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/stores:/run/stores:ro
+    configs:
+      - source: clickhouse-secured
+        target: /etc/clickhouse-server/config.d/secured.xml
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --ca-certificate=/run/stores/authority.pem --spider https://$$(hostname):8443/ping || exit 1"]
+
+  postgres:
+    hostname: postgres
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - install -o postgres -g postgres -m 0400 -t /var/lib/postgresql /run/stores/postgres.pem /run/stores/postgres-key.pem;
+        exec docker-entrypoint.sh postgres -c ssl=on
+        -c ssl_cert_file=/var/lib/postgresql/postgres.pem -c ssl_key_file=/var/lib/postgresql/postgres-key.pem
+        -c hba_file=/etc/postgresql/pg_hba.conf
+    environment:
+      POSTGRES_PASSWORD: ""
+      POSTGRES_PASSWORD_FILE: /run/stores/postgres-password
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/stores:/run/stores:ro
+    configs:
+      - source: postgres-secured
+        target: /etc/postgresql/pg_hba.conf
+
+  backbone-migrator:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_BACKBONE_PRINCIPALS_DIR: /run/backbone-principals
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/backbone-migrator:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone:/run/backbone-principals:ro
+
+  store-migrator:
+    build: !reset null
+    environment:
+      SEAGULL_EVENT_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_EVENT_STORE_PASSWORD_FILE: /run/store/password
+      SEAGULL_EVENT_STORE_TLS: "true"
+      SEAGULL_EVENT_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/stores/clickhouse-password:/run/store/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store:/run/store-principals:ro
+
+  control-migrator:
+    build: !reset null
+    environment:
+      <<: *alertstore
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/stores/postgres-password:/run/alert-store/password:ro
+
+  analysis-engine:
+    build: !reset null
+    environment:
+      <<: *backbone
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/analysis-engine:/run/backbone/password:ro
+
+  event-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_EVENT_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_EVENT_STORE_TLS: "true"
+      SEAGULL_EVENT_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/event-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/event-writer:/run/store/password:ro
+
+  detection-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_DETECTION_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_DETECTION_STORE_TLS: "true"
+      SEAGULL_DETECTION_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/detection-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/detection-writer:/run/store/password:ro
+
+  inventory-projector:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_INVENTORY_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_INVENTORY_STORE_TLS: "true"
+      SEAGULL_INVENTORY_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/inventory-projector:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/inventory-projector:/run/store/password:ro
+
+  vulnerability-matcher:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_VULNERABILITY_MATCHER_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_VULNERABILITY_MATCHER_STORE_TLS: "true"
+      SEAGULL_VULNERABILITY_MATCHER_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/vulnerability-matcher:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/vulnerability-matcher:/run/store/password:ro
+
+  finding-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_FINDING_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_FINDING_STORE_TLS: "true"
+      SEAGULL_FINDING_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/finding-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/finding-writer:/run/store/password:ro
+
+  status-projector:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_STATUS_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_STATUS_STORE_TLS: "true"
+      SEAGULL_STATUS_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/status-projector:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/status-projector:/run/store/password:ro
+
+  fleet-judge:
+    build: !reset null
+    environment:
+      <<: *backbone
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/fleet-judge:/run/backbone/password:ro
+
+  agent-finding-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_AGENT_FINDING_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_AGENT_FINDING_STORE_TLS: "true"
+      SEAGULL_AGENT_FINDING_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/agent-finding-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/agent-finding-writer:/run/store/password:ro
+
+  audit-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_AUDIT_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_AUDIT_STORE_TLS: "true"
+      SEAGULL_AUDIT_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/audit-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/audit-writer:/run/store/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/audit:/run/audit:ro
+
+  assessment-projector:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_ASSESSMENT_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_ASSESSMENT_STORE_TLS: "true"
+      SEAGULL_ASSESSMENT_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/assessment-projector:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/assessment-projector:/run/store/password:ro
+
+  advisory-importer:
+    build: !reset null
+    extra_hosts: ["advisories:host-gateway"]
+    environment:
+      <<: *backbone
+      SEAGULL_ADVISORY_FEEDS: Debian
+      SEAGULL_ADVISORY_OSV_EXPORT: ${SEAGULL_IMAGES_FEED}
+      SEAGULL_ADVISORY_OSV_CA: /run/trust/feed.pem
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/advisory-importer:/run/backbone/password:ro
+
+  advisory-writer:
+    build: !reset null
+    environment:
+      <<: *backbone
+      SEAGULL_ADVISORY_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_ADVISORY_STORE_TLS: "true"
+      SEAGULL_ADVISORY_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/advisory-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/advisory-writer:/run/store/password:ro
+
+  alert-writer:
+    build: !reset null
+    environment:
+      <<: [*backbone, *alertstore]
+    volumes:
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/alert-writer:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/stores/postgres-password:/run/alert-store/password:ro
+
+  ingest-gateway:
+    build: !reset null
+    ports: !reset []
+    environment:
+      <<: *backbone
+    volumes: !override
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/ingest-gateway:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/pki:/run/pki:ro
+
+  # The suite enrolls its fleet from one address, faster than the installations
+  # of one address are let enroll by default.
+  control-api:
+    build: !reset null
+    ports: !reset []
+    environment:
+      <<: [*backbone, *alertstore]
+      SEAGULL_CONTROL_API_ENROLLMENT_BURST: "64"
+      SEAGULL_CONTROL_TELEMETRY_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_CONTROL_TELEMETRY_STORE_TLS: "true"
+      SEAGULL_CONTROL_TELEMETRY_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ./policy.yml:/etc/seagull/policy.yml:ro
+      - ./rules:/etc/seagull/rules:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/control-api:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/stores/postgres-password:/run/alert-store/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/control-api:/run/store/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/pki:/run/pki:ro
+
+  query-api:
+    build: !reset null
+    ports: !reset []
+    environment:
+      <<: *backbone
+      SEAGULL_QUERY_STORE_ADDRESS: clickhouse:9440
+      SEAGULL_QUERY_STORE_TLS: "true"
+      SEAGULL_QUERY_STORE_TLS_CA: /run/trust/stores.pem
+    volumes: !override
+      - ./policy.yml:/etc/seagull/policy.yml:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/trust:/run/trust:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/backbone/query-api:/run/backbone/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/store/query-api:/run/store/password:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/audit/public-key.pem:/run/audit/public-key.pem:ro
+      - ${SEAGULL_IMAGES_MATERIAL}/pki:/run/pki:ro

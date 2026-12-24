@@ -102,3 +102,44 @@ jobs:
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 7
+
+  checklist:
+    name: run every image as production runs it and hold it to the checklist
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: images
+          path: dist/images
+      - name: refuse images other than the ones listed
+        env:
+          BUILT: ${{ needs.build.outputs.images }}
+        run: |
+          test -n "$BUILT"
+          test "$(cat dist/images/images.json)" = "$BUILT"
+      - name: pull the broker and store images
+        run: |
+          attempt=1
+          until docker compose -f deploy/compose.yaml pull --quiet redpanda clickhouse postgres; do
+            [ "$attempt" -lt 5 ] || exit 1
+            sleep "$((attempt * 15))"
+            attempt="$((attempt + 1))"
+          done
+      - name: confine, start, refuse, load and stop every image, and count what each was trusted with
+        run: make test-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: images-process-logs
+          path: .local/images/logs
+          if-no-files-found: ignore
+          retention-days: 30

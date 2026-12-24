@@ -8,17 +8,18 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/signals"
 )
 
 const (
 	prometheusPath = "github.com/prometheus/client_golang/prometheus"
 	collectorsPath = "github.com/prometheus/client_golang/prometheus/collectors"
-	signalContract = "observability.md"
+	signalContract = signals.Contract
 )
 
 var (
@@ -44,38 +45,11 @@ var (
 		"fingerprint", "finding", "host", "hostname", "id", "incident", "ip", "message", "package", "path",
 		"query", "request", "serial", "session", "tenant", "token", "url", "user", "username", "uuid",
 	}
-
-	contractSection = regexp.MustCompile(`^## (.+)$`)
-	contractHeading = regexp.MustCompile(`^### (.+)$`)
-	contractLabel   = regexp.MustCompile("^\\| `([a-z_]+)` \\| (.+) \\|$")
-	contractSignal  = regexp.MustCompile("^\\| `([a-z_*]+)` \\| ([a-z]+) \\| ([^|]*) \\| (.+) \\|$")
-	contractCarries = regexp.MustCompile(`\]\(#([a-z0-9-]+)\)`)
-	backticked      = regexp.MustCompile("`([^`]+)`")
 )
 
 type instrument struct {
-	name    string
-	kind    string
-	labels  []string
+	signals.Signal
 	buckets []float64
-	says    string
-}
-
-func (i instrument) String() string {
-	if len(i.labels) == 0 {
-		return fmt.Sprintf("%s (%s)", i.name, i.kind)
-	}
-	return fmt.Sprintf("%s (%s by %s)", i.name, i.kind, strings.Join(i.labels, ", "))
-}
-
-func (i instrument) same(other instrument) bool {
-	return i.name == other.name && i.kind == other.kind && slices.Equal(sorted(i.labels), sorted(other.labels))
-}
-
-func sorted(values []string) []string {
-	copied := slices.Clone(values)
-	slices.Sort(copied)
-	return copied
 }
 
 type function struct {
@@ -353,7 +327,7 @@ func (s *instrumentedSource) collectCall(files *token.FileSet, path string, impo
 			}
 			return held{instrument: declared, where: where}, true
 		case imported == collectorsPath && runtimeCollectors[target.Sel.Name] != "":
-			return held{instrument: instrument{name: runtimeCollectors[target.Sel.Name], kind: "collector"}, where: where}, true
+			return held{instrument: instrument{Signal: signals.Signal{Name: runtimeCollectors[target.Sel.Name], Kind: "collector"}}, where: where}, true
 		case strings.HasPrefix(imported, modulePath+"/"):
 			entry.calls = append(entry.calls, imported+"."+target.Sel.Name)
 		}
@@ -409,7 +383,7 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 	if parts["Name"] == "" {
 		return instrument{}, "name is empty"
 	}
-	declared := instrument{name: strings.Join(name, "_"), kind: kind, buckets: buckets}
+	declared := instrument{Signal: signals.Signal{Name: strings.Join(name, "_"), Kind: kind}, buckets: buckets}
 	if !vector {
 		return declared, ""
 	}
@@ -425,7 +399,7 @@ func (s *instrumentedSource) instrument(call *ast.CallExpr, kind string, vector 
 		if !constant {
 			return instrument{}, "labels are not constants"
 		}
-		declared.labels = append(declared.labels, label)
+		declared.Labels = append(declared.Labels, label)
 	}
 	return declared, ""
 }
@@ -495,167 +469,26 @@ func (s *instrumentedSource) reach(keys []string) ([]instrument, []string) {
 	var conflicts []string
 	for _, key := range s.reached(keys) {
 		for _, declared := range s.functions[key].declares {
-			if earlier, twice := found[declared.name]; twice && !earlier.same(declared) {
-				conflicts = append(conflicts, fmt.Sprintf("%s is declared both as %s and as %s", declared.name, earlier, declared))
+			if earlier, twice := found[declared.Name]; twice && !earlier.Same(declared.Signal) {
+				conflicts = append(conflicts, fmt.Sprintf("%s is declared both as %s and as %s", declared.Name, earlier, declared))
 			}
-			found[declared.name] = declared
+			found[declared.Name] = declared
 		}
 	}
-	return slices.SortedFunc(maps.Values(found), func(a, b instrument) int { return strings.Compare(a.name, b.name) }), conflicts
-}
-
-type documentedService struct {
-	carries   []string
-	readiness []string
-	signals   []instrument
-	logs      []loggedEvent
-	prose     []string
-}
-
-type signalDocument struct {
-	labels    map[string]string
-	fields    map[string]string
-	sets      map[string][]instrument
-	setLogs   map[string][]loggedEvent
-	setTitles map[string]string
-	services  map[string]*documentedService
-	jobs      []string
-	jobLogs   map[string][]loggedEvent
-}
-
-func slug(heading string) string {
-	var built strings.Builder
-	for _, character := range strings.ToLower(heading) {
-		switch {
-		case character >= 'a' && character <= 'z', character >= '0' && character <= '9', character == '-':
-			built.WriteRune(character)
-		case character == ' ':
-			built.WriteRune('-')
-		}
-	}
-	return built.String()
-}
-
-func readSignalDocument(t *testing.T) signalDocument {
-	t.Helper()
-	document := signalDocument{
-		labels:    map[string]string{},
-		fields:    map[string]string{},
-		sets:      map[string][]instrument{},
-		setLogs:   map[string][]loggedEvent{},
-		setTitles: map[string]string{},
-		services:  map[string]*documentedService{},
-		jobLogs:   map[string][]loggedEvent{},
-	}
-	section, heading, logging := "", "", false
-	for number, line := range strings.Split(string(read(t, "docs", signalContract)), "\n") {
-		if found := contractSection.FindStringSubmatch(line); found != nil {
-			section, heading, logging = found[1], "", false
-			continue
-		}
-		if found := contractHeading.FindStringSubmatch(line); found != nil {
-			heading, logging = found[1], false
-			switch section {
-			case "Shared signals":
-				document.setTitles[slug(heading)] = heading
-				heading = slug(heading)
-				document.sets[heading] = nil
-			case "Services":
-				document.services[heading] = &documentedService{}
-			case "Jobs":
-				document.jobs = append(document.jobs, heading)
-			}
-			continue
-		}
-		if section == "Labels" {
-			if found := contractLabel.FindStringSubmatch(line); found != nil {
-				document.labels[found[1]] = strings.TrimSpace(found[2])
-			}
-			continue
-		}
-		if section == "Log lines" {
-			if found := contractField.FindStringSubmatch(line); found != nil {
-				document.fields[found[1]] = strings.TrimSpace(found[2])
-			}
-			continue
-		}
-		if heading == "" || (section != "Shared signals" && section != "Services" && section != "Jobs") {
-			continue
-		}
-		if line == "Logs:" {
-			logging = true
-			continue
-		}
-		if logging {
-			document.readLogRow(t, number, section, heading, line)
-			continue
-		}
-		if section == "Jobs" {
-			continue
-		}
-		if service := document.services[heading]; section == "Services" && !strings.HasPrefix(line, "|") && !strings.HasPrefix(line, "Carries ") {
-			service.prose = append(service.prose, line)
-		}
-		if service := document.services[heading]; section == "Services" && strings.HasPrefix(line, "Carries ") {
-			for _, anchor := range contractCarries.FindAllStringSubmatch(line, -1) {
-				service.carries = append(service.carries, anchor[1])
-			}
-			continue
-		}
-		if service := document.services[heading]; section == "Services" && strings.HasPrefix(line, "Readiness: ") {
-			for _, check := range backticked.FindAllStringSubmatch(line, -1) {
-				service.readiness = append(service.readiness, check[1])
-			}
-			continue
-		}
-		found := contractSignal.FindStringSubmatch(line)
-		if found == nil {
-			if strings.HasPrefix(line, "| `") {
-				t.Errorf("docs/%s:%d is a row that does not read as | `signal` | type | labels | meaning |", signalContract, number+1)
-			}
-			continue
-		}
-		declared := instrument{name: found[1], kind: found[2], says: strings.TrimSpace(found[4])}
-		for _, label := range backticked.FindAllStringSubmatch(found[3], -1) {
-			declared.labels = append(declared.labels, label[1])
-		}
-		if section == "Shared signals" {
-			document.sets[heading] = append(document.sets[heading], declared)
-		} else {
-			document.services[heading].signals = append(document.services[heading].signals, declared)
-		}
-	}
-	if len(document.services) == 0 || len(document.labels) == 0 {
-		t.Fatalf("docs/%s declares no service or no label, so nothing was checked", signalContract)
-	}
-	return document
-}
-
-func (d signalDocument) declaredFor(t *testing.T, name string) []instrument {
-	t.Helper()
-	service := d.services[name]
-	declared := slices.Clone(service.signals)
-	for _, anchor := range service.carries {
-		set, known := d.sets[anchor]
-		if !known {
-			t.Errorf("docs/%s: %s carries #%s, which is no set of shared signals", signalContract, name, anchor)
-		}
-		declared = append(declared, set...)
-	}
-	return declared
+	return slices.SortedFunc(maps.Values(found), func(a, b instrument) int { return strings.Compare(a.Name, b.Name) }), conflicts
 }
 
 func TestEveryExecutableExportsTheSignalsItsContractDeclares(t *testing.T) {
 	source := readInstrumentedSource(t)
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 
 	for executable, functions := range source.executables {
 		exported, conflicts := source.reach(functions)
 		for _, conflict := range conflicts {
 			t.Errorf("cmd/%s: %s", executable, conflict)
 		}
-		_, isService := document.services[executable]
-		isJob := slices.Contains(document.jobs, executable)
+		_, isService := document.Services[executable]
+		isJob := slices.Contains(document.Jobs, executable)
 		switch {
 		case len(exported) == 0 && !isJob:
 			t.Errorf("cmd/%s exports nothing, and docs/%s does not list it among the jobs", executable, signalContract)
@@ -667,45 +500,45 @@ func TestEveryExecutableExportsTheSignalsItsContractDeclares(t *testing.T) {
 			continue
 		}
 
-		declared := document.declaredFor(t, executable)
+		declared := document.DeclaredFor(t, executable)
 		for _, signal := range exported {
-			at := slices.IndexFunc(declared, func(candidate instrument) bool { return candidate.name == signal.name })
+			at := slices.IndexFunc(declared, func(candidate signals.Signal) bool { return candidate.Name == signal.Name })
 			switch {
 			case at < 0:
 				t.Errorf("cmd/%s exports %s, and docs/%s does not declare it for %s", executable, signal, signalContract, executable)
-			case !declared[at].same(signal):
+			case !declared[at].Same(signal.Signal):
 				t.Errorf("cmd/%s exports %s, and docs/%s declares it as %s", executable, signal, signalContract, declared[at])
 			}
 		}
 		for index, signal := range declared {
-			if slices.ContainsFunc(declared[:index], func(earlier instrument) bool { return earlier.name == signal.name }) {
-				t.Errorf("docs/%s declares %s twice for %s", signalContract, signal.name, executable)
+			if slices.ContainsFunc(declared[:index], func(earlier signals.Signal) bool { return earlier.Name == signal.Name }) {
+				t.Errorf("docs/%s declares %s twice for %s", signalContract, signal.Name, executable)
 			}
-			if !slices.ContainsFunc(exported, func(candidate instrument) bool { return candidate.name == signal.name }) {
+			if !slices.ContainsFunc(exported, func(candidate instrument) bool { return candidate.Name == signal.Name }) {
 				t.Errorf("docs/%s declares %s for %s, and cmd/%s exports no such signal", signalContract, signal, executable, executable)
 			}
 		}
 
-		checks := document.services[executable].readiness
-		if !slices.Equal(sorted(source.readiness[executable]), sorted(checks)) {
-			t.Errorf("cmd/%s reports the readiness checks %v, and docs/%s names %v", executable, sorted(source.readiness[executable]), signalContract, sorted(checks))
+		checks := document.Services[executable].Readiness
+		if !slices.Equal(slices.Sorted(slices.Values(source.readiness[executable])), slices.Sorted(slices.Values(checks))) {
+			t.Errorf("cmd/%s reports the readiness checks %v, and docs/%s names %v", executable, slices.Sorted(slices.Values(source.readiness[executable])), signalContract, slices.Sorted(slices.Values(checks)))
 		}
 	}
 
-	for name := range document.services {
+	for name := range document.Services {
 		if _, built := source.executables[name]; !built {
 			t.Errorf("docs/%s has a section for %s, and there is no cmd/%s", signalContract, name, name)
 		}
 	}
-	for _, name := range document.jobs {
+	for _, name := range document.Jobs {
 		if _, built := source.executables[name]; !built {
 			t.Errorf("docs/%s lists the job %s, and there is no cmd/%s", signalContract, name, name)
 		}
 	}
-	for anchor := range document.sets {
+	for anchor := range document.Sets {
 		carried := false
-		for _, service := range document.services {
-			carried = carried || slices.Contains(service.carries, anchor)
+		for _, service := range document.Services {
+			carried = carried || slices.Contains(service.Carries, anchor)
 		}
 		if !carried {
 			t.Errorf("docs/%s declares the shared signals #%s, and no service carries them", signalContract, anchor)
@@ -750,23 +583,23 @@ func TestEveryInstrumentIsDeclaredWhereItsProcessIsComposed(t *testing.T) {
 
 func TestNoMetricIsLabelledByWhatThePlatformHoldsMoreOfAsItGrows(t *testing.T) {
 	source := readInstrumentedSource(t)
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 
 	used := map[string]bool{}
 	for _, entry := range source.functions {
 		for _, declared := range entry.declares {
-			for _, label := range declared.labels {
+			for _, label := range declared.Labels {
 				used[label] = true
 				if slices.ContainsFunc(strings.Split(label, "_"), func(word string) bool { return slices.Contains(identifierWords, word) }) {
-					t.Errorf("%s labels %s by %s, an identifier the platform holds more of as it grows: it belongs in the record and the log line", entry.where, declared.name, label)
+					t.Errorf("%s labels %s by %s, an identifier the platform holds more of as it grows: it belongs in the record and the log line", entry.where, declared.Name, label)
 				}
-				if document.labels[label] == "" {
-					t.Errorf("%s labels %s by %s, and docs/%s does not say what bounds it", entry.where, declared.name, label, signalContract)
+				if document.Labels[label] == "" {
+					t.Errorf("%s labels %s by %s, and docs/%s does not say what bounds it", entry.where, declared.Name, label, signalContract)
 				}
 			}
 		}
 	}
-	for label := range document.labels {
+	for label := range document.Labels {
 		if !used[label] {
 			t.Errorf("docs/%s bounds the label %s, and no metric carries it", signalContract, label)
 		}

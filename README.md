@@ -179,6 +179,7 @@ make bench             # the hot path
 make vulncheck         # known vulnerabilities in linked packages
 make gosec             # static security rules
 make scan-images       # fixable high or critical vulnerabilities in built images
+make test-images       # every image in dist/images, run as production runs it and held to one checklist
 ```
 
 The chaos suites fail this commit's executables from outside and judge every
@@ -193,6 +194,14 @@ a metric worse only when both legs are, past a share measured from the
 reference against itself.
 [ADR 67](docs/decisions/0067-the-platform-is-soaked-under-a-reference-fleet-and-compared-with-a-pinned-reference.md)
 
+The checklist runs the images themselves, as production does: a read-only root,
+no privilege, and brokers and stores that take TLS and a password alone. Each
+image refuses an invalid configuration by name, becomes ready, exports what its
+contract declares, speaks TLS 1.3 alone to clients it knows, says so when it
+cannot reach what it needs, and stops under load within its grace without losing
+anything it took. A release publishes no image before every one has passed, and
+the same suite runs every day.
+
 ## Delivery
 
 `main` takes a change only through a pull request every job passed. Images are
@@ -200,13 +209,14 @@ pinned by digest, actions by commit, and release tags are signed.
 [ADR 44](docs/decisions/0044-main-takes-what-every-job-passed-and-a-release-line-moves-by-a-decision.md)
 
 A release is a tag `vX.Y.Z` that a signer `main` names signed. Its workflow runs
-every job `main` requires on the tagged commit and builds the image of every
-component on two builders, for linux/amd64. Only bytes both builders wrote are
-published, to `ghcr.io/dynasmon/seagull-backend-v2/<component>`, each with SLSA
-provenance and an SPDX bill of materials of what the image holds, attested through
-Sigstore and kept beside it in the registry. The draft release a maintainer
-publishes names every image by its digest. Verify an image before running it, with
-a GitHub CLI that has `gh attestation` (Ubuntu 24.04's own, 2.45, predates it):
+every job `main` requires on the tagged commit, builds the image of every
+component on two builders, for linux/amd64, and holds each image to the checklist
+above. Only bytes both builders wrote are published, to
+`ghcr.io/dynasmon/seagull-backend-v2/<component>`, each with SLSA provenance and an
+SPDX bill of materials of what the image holds, attested through Sigstore and kept
+beside it in the registry. The draft release a maintainer publishes names every
+image by its digest. Verify an image before running it, with a GitHub CLI that has
+`gh attestation` (Ubuntu 24.04's own, 2.45, predates it):
 
 ```bash
 gh attestation verify oci://ghcr.io/dynasmon/seagull-backend-v2/ingest-gateway@sha256:... \

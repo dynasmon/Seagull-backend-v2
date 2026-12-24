@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/signals"
 )
 
 var (
@@ -29,9 +31,9 @@ var (
 	promqlRange    = regexp.MustCompile(`\[([^\]:]+)(?::[^\]]*)?\]`)
 	alertSeverity  = []string{"warning", "critical"}
 
-	prometheusSeries = map[string]instrument{
-		"up":     {name: "up", kind: "scraped"},
-		"ALERTS": {name: "ALERTS", kind: "scraped", labels: []string{"alertname", "alertstate", "severity"}},
+	prometheusSeries = map[string]signals.Signal{
+		"up":     {Name: "up", Kind: "scraped"},
+		"ALERTS": {Name: "ALERTS", Kind: "scraped", Labels: []string{"alertname", "alertstate", "severity"}},
 	}
 )
 
@@ -135,13 +137,13 @@ func (s *instrumentedSource) bucketsByName(t *testing.T) map[string][]float64 {
 	bounds := map[string][]float64{}
 	for _, entry := range s.functions {
 		for _, declared := range entry.declares {
-			if declared.kind != "histogram" {
+			if declared.Kind != "histogram" {
 				continue
 			}
-			if earlier, twice := bounds[declared.name]; twice && !slices.Equal(earlier, declared.buckets) {
-				t.Errorf("%s declares %s with the buckets %v, and another function with %v", entry.where, declared.name, declared.buckets, earlier)
+			if earlier, twice := bounds[declared.Name]; twice && !slices.Equal(earlier, declared.buckets) {
+				t.Errorf("%s declares %s with the buckets %v, and another function with %v", entry.where, declared.Name, declared.buckets, earlier)
 			}
-			bounds[declared.name] = declared.buckets
+			bounds[declared.Name] = declared.buckets
 		}
 	}
 	return bounds
@@ -159,22 +161,22 @@ func defaultTopics(t *testing.T) []string {
 	return topics
 }
 
-func (d signalDocument) everySignal() map[string]instrument {
-	everything := map[string]instrument{}
-	for _, set := range d.sets {
+func everySignal(document signals.Document) map[string]signals.Signal {
+	everything := map[string]signals.Signal{}
+	for _, set := range document.Sets {
 		for _, declared := range set {
-			everything[declared.name] = declared
+			everything[declared.Name] = declared
 		}
 	}
-	for _, service := range d.services {
-		for _, declared := range service.signals {
-			everything[declared.name] = declared
+	for _, service := range document.Services {
+		for _, declared := range service.Signals {
+			everything[declared.Name] = declared
 		}
 	}
 	return everything
 }
 
-func resolveSignal(everything map[string]instrument, name string) (instrument, string, bool) {
+func resolveSignal(everything map[string]signals.Signal, name string) (signals.Signal, string, bool) {
 	if series, ok := prometheusSeries[name]; ok {
 		return series, "", true
 	}
@@ -189,16 +191,16 @@ func resolveSignal(everything map[string]instrument, name string) (instrument, s
 	for _, suffix := range []string{"_bucket", "_count", "_sum"} {
 		base, cut := strings.CutSuffix(name, suffix)
 		declared, ok := everything[base]
-		if cut && ok && (declared.kind == "histogram" || (declared.kind == "summary" && suffix != "_bucket")) {
+		if cut && ok && (declared.Kind == "histogram" || (declared.Kind == "summary" && suffix != "_bucket")) {
 			return declared, suffix, true
 		}
 	}
-	return instrument{}, "", false
+	return signals.Signal{}, "", false
 }
 
 type queryContract struct {
-	document   signalDocument
-	everything map[string]instrument
+	document   signals.Document
+	everything map[string]signals.Signal
 	buckets    map[string][]float64
 	topics     []string
 	recorded   map[string]bool
@@ -206,10 +208,10 @@ type queryContract struct {
 
 func readQueryContract(t *testing.T) queryContract {
 	t.Helper()
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 	contract := queryContract{
 		document:   document,
-		everything: document.everySignal(),
+		everything: everySignal(document),
 		buckets:    readInstrumentedSource(t).bucketsByName(t),
 		topics:     defaultTopics(t),
 		recorded:   map[string]bool{},
@@ -245,8 +247,8 @@ func (c queryContract) check(t *testing.T, where, expression string) {
 			label, operator, value := matcher[0], matcher[1], matcher[2]
 			switch {
 			case label == "job" && operator == "=":
-				_, isService := c.document.services[value]
-				exported := declared.kind == "scraped" || slices.ContainsFunc(c.document.declaredFor(t, value), func(carried instrument) bool { return carried.name == declared.name })
+				_, isService := c.document.Services[value]
+				exported := declared.Kind == "scraped" || slices.ContainsFunc(c.document.DeclaredFor(t, value), func(carried signals.Signal) bool { return carried.Name == declared.Name })
 				if !isService || !exported {
 					t.Errorf("%s reads %s of the job %q, and docs/%s declares no service by that name exporting it", where, selector.name, value, signalContract)
 				}
@@ -256,12 +258,12 @@ func (c queryContract) check(t *testing.T, where, expression string) {
 				switch {
 				case operator != "=" || err != nil:
 					t.Errorf("%s selects %s by le%s%q, and a threshold is one bucket bound", where, selector.name, operator, value)
-				case !math.IsInf(bound, 1) && !slices.Contains(c.buckets[declared.name], bound):
-					t.Errorf("%s selects %s at le=%q, and %s has no bucket there (it has %v)", where, selector.name, value, declared.name, c.buckets[declared.name])
+				case !math.IsInf(bound, 1) && !slices.Contains(c.buckets[declared.Name], bound):
+					t.Errorf("%s selects %s at le=%q, and %s has no bucket there (it has %v)", where, selector.name, value, declared.Name, c.buckets[declared.Name])
 				case value != storedBound(bound):
 					t.Errorf("%s selects %s at le=%q, and Prometheus stores that bound as le=%q", where, selector.name, value, storedBound(bound))
 				}
-			case !slices.Contains(declared.labels, label):
+			case !slices.Contains(declared.Labels, label):
 				t.Errorf("%s selects %s by %s, a label it does not carry", where, selector.name, label)
 			case label == "topic" && operator == "=" && !slices.Contains(c.topics, value):
 				t.Errorf("%s selects %s on the topic %q, which the backbone topology does not name by default", where, selector.name, value)

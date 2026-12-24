@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/dynasmon/Seagull-backend-v2/tests/signals"
 )
 
 const (
@@ -163,76 +165,76 @@ func unitOf(name string) string {
 	return "short"
 }
 
-func (l *dashboardLayout) signal(t *testing.T, signal instrument) {
+func (l *dashboardLayout) signal(t *testing.T, signal signals.Signal) {
 	t.Helper()
-	selector := fmt.Sprintf("%s{job=%q}", signal.name, l.job)
-	legend := l.legend(signal.labels)
+	selector := fmt.Sprintf("%s{job=%q}", signal.Name, l.job)
+	legend := l.legend(signal.Labels)
 	switch {
-	case signal.kind == "counter":
-		l.series(signal.name, signal.says, "cps", dashboardTarget{Expr: aggregate("sum", signal.labels, "rate("+selector+rateWindow+")"), LegendFormat: legend})
-	case signal.kind == "histogram":
-		buckets := aggregate("sum", append([]string{"le"}, signal.labels...), fmt.Sprintf("rate(%s_bucket{job=%q}%s)", signal.name, l.job, rateWindow))
-		l.series(signal.name, signal.says, unitOf(signal.name),
+	case signal.Kind == "counter":
+		l.series(signal.Name, signal.Says, "cps", dashboardTarget{Expr: aggregate("sum", signal.Labels, "rate("+selector+rateWindow+")"), LegendFormat: legend})
+	case signal.Kind == "histogram":
+		buckets := aggregate("sum", append([]string{"le"}, signal.Labels...), fmt.Sprintf("rate(%s_bucket{job=%q}%s)", signal.Name, l.job, rateWindow))
+		l.series(signal.Name, signal.Says, unitOf(signal.Name),
 			dashboardTarget{Expr: "histogram_quantile(0.5, " + buckets + ")", LegendFormat: "p50 " + legend},
 			dashboardTarget{Expr: "histogram_quantile(0.99, " + buckets + ")", LegendFormat: "p99 " + legend})
-	case signal.kind == "gauge" && strings.HasSuffix(signal.name, "_info"):
-		l.stat(signal.name, signal.says, "name", "none", map[string]any{"unit": "none"},
-			dashboardTarget{Expr: aggregate("max", signal.labels, selector), LegendFormat: legend, Instant: true})
-	case signal.kind == "gauge" && strings.HasSuffix(signal.name, "_timestamp_seconds"):
-		l.series(signal.name, signal.says+" Drawn as the time since.", "s", dashboardTarget{Expr: "time() - " + aggregate("max", signal.labels, selector), LegendFormat: legend})
-	case signal.kind == "gauge":
-		l.series(signal.name, signal.says, unitOf(signal.name), dashboardTarget{Expr: aggregate("max", signal.labels, selector), LegendFormat: legend})
-	case signal.kind == "collector":
+	case signal.Kind == "gauge" && strings.HasSuffix(signal.Name, "_info"):
+		l.stat(signal.Name, signal.Says, "name", "none", map[string]any{"unit": "none"},
+			dashboardTarget{Expr: aggregate("max", signal.Labels, selector), LegendFormat: legend, Instant: true})
+	case signal.Kind == "gauge" && strings.HasSuffix(signal.Name, "_timestamp_seconds"):
+		l.series(signal.Name, signal.Says+" Drawn as the time since.", "s", dashboardTarget{Expr: "time() - " + aggregate("max", signal.Labels, selector), LegendFormat: legend})
+	case signal.Kind == "gauge":
+		l.series(signal.Name, signal.Says, unitOf(signal.Name), dashboardTarget{Expr: aggregate("max", signal.Labels, selector), LegendFormat: legend})
+	case signal.Kind == "collector":
 		l.collector(t, signal)
 	default:
-		t.Errorf("docs/%s declares %s as a %s, which no panel draws", signalContract, signal.name, signal.kind)
+		t.Errorf("docs/%s declares %s as a %s, which no panel draws", signalContract, signal.Name, signal.Kind)
 	}
 }
 
 // A collector exports a family of series the contract names by its prefix; its
 // panels draw the members that say whether the process is healthy.
-func (l *dashboardLayout) collector(t *testing.T, signal instrument) {
+func (l *dashboardLayout) collector(t *testing.T, signal signals.Signal) {
 	t.Helper()
 	job := fmt.Sprintf("{job=%q}", l.job)
 	with := func(expression string) dashboardTarget {
 		return dashboardTarget{Expr: expression, LegendFormat: "{{instance}}"}
 	}
-	switch signal.name {
+	switch signal.Name {
 	case "go_*":
-		l.series("go_goroutines", signal.says, "short", with("go_goroutines"+job))
-		l.series("go_memstats_heap_inuse_bytes", signal.says, "bytes", with("go_memstats_heap_inuse_bytes"+job))
-		l.series("go_gc_duration_seconds", signal.says+" Drawn as the share of time spent in pauses.", "percentunit", with("rate(go_gc_duration_seconds_sum"+job+rateWindow+")"))
+		l.series("go_goroutines", signal.Says, "short", with("go_goroutines"+job))
+		l.series("go_memstats_heap_inuse_bytes", signal.Says, "bytes", with("go_memstats_heap_inuse_bytes"+job))
+		l.series("go_gc_duration_seconds", signal.Says+" Drawn as the share of time spent in pauses.", "percentunit", with("rate(go_gc_duration_seconds_sum"+job+rateWindow+")"))
 	case "process_*":
-		l.series("process_start_time_seconds", signal.says+" Drawn as the time since.", "s", with("time() - process_start_time_seconds"+job))
-		l.series("process_cpu_seconds_total", signal.says+" Drawn as the share of one core.", "percentunit", with("rate(process_cpu_seconds_total"+job+rateWindow+")"))
-		l.series("process_resident_memory_bytes", signal.says, "bytes", with("process_resident_memory_bytes"+job))
-		l.series("process_open_fds", signal.says+" Drawn as the share of the most it may hold open.", "percentunit", with("process_open_fds"+job+" / process_max_fds"+job))
+		l.series("process_start_time_seconds", signal.Says+" Drawn as the time since.", "s", with("time() - process_start_time_seconds"+job))
+		l.series("process_cpu_seconds_total", signal.Says+" Drawn as the share of one core.", "percentunit", with("rate(process_cpu_seconds_total"+job+rateWindow+")"))
+		l.series("process_resident_memory_bytes", signal.Says, "bytes", with("process_resident_memory_bytes"+job))
+		l.series("process_open_fds", signal.Says+" Drawn as the share of the most it may hold open.", "percentunit", with("process_open_fds"+job+" / process_max_fds"+job))
 	default:
-		t.Errorf("docs/%s declares the collector %s, which no panel draws", signalContract, signal.name)
+		t.Errorf("docs/%s declares the collector %s, which no panel draws", signalContract, signal.Name)
 	}
 }
 
-func proseOf(service *documentedService) string {
-	written := markdownLink.ReplaceAllString(strings.Join(service.prose, "\n"), "$1")
+func proseOf(service *signals.Service) string {
+	written := markdownLink.ReplaceAllString(strings.Join(service.Prose, "\n"), "$1")
 	return paragraphBreak.ReplaceAllString(strings.TrimSpace(written), "\n\n")
 }
 
-func drawServiceDashboard(t *testing.T, document signalDocument, datasource dashboardDatasource, name string) []byte {
+func drawServiceDashboard(t *testing.T, document signals.Document, datasource dashboardDatasource, name string) []byte {
 	t.Helper()
-	service := document.services[name]
+	service := document.Services[name]
 	layout := &dashboardLayout{job: name, datasource: datasource}
 	layout.text("docs/"+signalContract, proseOf(service))
-	for _, anchor := range service.carries {
-		layout.row(document.setTitles[anchor])
-		if slices.ContainsFunc(document.sets[anchor], func(signal instrument) bool { return signal.name == "process_*" }) {
+	for _, anchor := range service.Carries {
+		layout.row(document.SetTitles[anchor])
+		if slices.ContainsFunc(document.Sets[anchor], func(signal signals.Signal) bool { return signal.Name == "process_*" }) {
 			layout.up()
 		}
-		for _, signal := range document.sets[anchor] {
+		for _, signal := range document.Sets[anchor] {
 			layout.signal(t, signal)
 		}
 	}
 	layout.row(name)
-	for _, signal := range service.signals {
+	for _, signal := range service.Signals {
 		layout.signal(t, signal)
 	}
 	return renderDashboard(t, "seagull-"+name, name, layout.panels)
@@ -370,10 +372,10 @@ func recordDashboards(t *testing.T, into string, drawn map[string][]byte) {
 }
 
 func TestTheServiceDashboardsAreTheOnesTheContractDraws(t *testing.T) {
-	document := readSignalDocument(t)
+	document := signals.Read(t)
 	datasource, _ := provisionedPrometheus(t)
 	drawn := map[string][]byte{}
-	for name := range document.services {
+	for name := range document.Services {
 		drawn[name+".json"] = drawServiceDashboard(t, document, datasource, name)
 	}
 	if into := os.Getenv(dashboardsRecording); into != "" {
